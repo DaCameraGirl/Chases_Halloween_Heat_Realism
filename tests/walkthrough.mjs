@@ -50,10 +50,12 @@ const CELL = 1, MIN = -48, N = 97;
 const blocked = new Uint8Array(N * N);
 function buildGrid() {
   blocked.fill(0);
-  const pad = 0.85;
+  // Cell centres inside (box + Chase's radius) are blocked. Rounding to the nearest centre
+  // instead of outward keeps 3 m doorways open on a 1 m grid.
+  const pad = 0.6;
   for (const [x0, x1, z0, z1] of solids) {
-    for (let gx = Math.floor((x0 - pad - MIN) / CELL); gx <= Math.ceil((x1 + pad - MIN) / CELL); gx++)
-      for (let gz = Math.floor((z0 - pad - MIN) / CELL); gz <= Math.ceil((z1 + pad - MIN) / CELL); gz++)
+    for (let gx = Math.round((x0 - pad - MIN) / CELL); gx <= Math.round((x1 + pad - MIN) / CELL); gx++)
+      for (let gz = Math.round((z0 - pad - MIN) / CELL); gz <= Math.round((z1 + pad - MIN) / CELL); gz++)
         if (gx >= 0 && gz >= 0 && gx < N && gz < N) blocked[gx * N + gz] = 1;
   }
 }
