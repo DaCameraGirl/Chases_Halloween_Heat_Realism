@@ -2670,7 +2670,7 @@ if (new URLSearchParams(location.search).has("dev")) {
     audioState: () => ({ attached: audio.isAttached(), ctx: listener.ctx?.state ?? "none", buses: Object.keys(audio.getBuses()) }),
     cars: () => world.cars.map(c => ({ type: c.type || "parked", x: c.group.position.x, z: c.group.position.z, speed: c.speed })),
     placeNearCar: () => { const c = world.cars.find(c => c.type !== "traffic"); if (!c) return false; const a = c.angle || 0; chase.group.position.set(c.group.position.x + Math.cos(a) * 2.0, 0, c.group.position.z - Math.sin(a) * 2.0); return true; },
-    blockedAt: (x, z, r = 0.5) => pointBlocked(x, z, r),
+    blockedAt: (x, z, r = 0.5, vehicle = r >= 1) => pointBlocked(x, z, r, vehicle),
     startAudioCapture: () => { const b = audio.getBuses(); if (!b.master) return false; const ac = b.master.context; const dest = ac.createMediaStreamDestination(); b.master.connect(dest); const rec = new MediaRecorder(dest.stream, { mimeType: "audio/webm" }); const chunks = []; rec.ondataavailable = e => chunks.push(e.data); rec.start(1000); window.__hhRec = { rec, chunks, dest, b }; return true; },
     stopAudioCapture: () => new Promise(res => { const r = window.__hhRec; if (!r) return res(null); r.rec.onstop = async () => { r.b.master.disconnect(r.dest); const buf = await new Blob(r.chunks, { type: "audio/webm" }).arrayBuffer(); let s = ""; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); res(btoa(s)); }; r.rec.stop(); }),
     cityKit: () => !!cityAssets && world.cars.every(c => !!c.rig),
@@ -3076,9 +3076,9 @@ function surfaceAt(x, z) {
   return "grass";
 }
 
-function pointBlocked(x, z, r = 0.6) {
+function pointBlocked(x, z, r = 0.6, vehicle = false) {
   if (Math.abs(x) > 47.5 || Math.abs(z) > 47.5) return true;
-  return world.solids.some(s => s.minX !== undefined && x + r > s.minX && x - r < s.maxX && z + r > s.minZ && z - r < s.maxZ);
+  return world.solids.some(s => s.minX !== undefined && (vehicle || !s.carOnly) && x + r > s.minX && x - r < s.maxX && z + r > s.minZ && z - r < s.maxZ);
 }
 
 function findExitSpot(car) {

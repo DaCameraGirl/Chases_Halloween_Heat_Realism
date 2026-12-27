@@ -78,6 +78,7 @@ for (const stop of expected) {
   await page.waitForTimeout(400);
 }
 check(await page.evaluate(() => __hh.state.missionComplete), "mission completes at Safehouse");
+await page.waitForFunction(() => document.getElementById("progressState")?.textContent.trim() === "5 / 5", null, { timeout: 15000 }).catch(() => {});
 check((await page.$eval("#progressState", e => e.textContent)).trim() === "5 / 5", "progress shows 5 / 5");
 
 // Pause menu
@@ -132,7 +133,9 @@ const reach = await page.evaluate(() => {
     const p = __hh.chasePos(); const sx = Math.round(p[0] + off), sz = Math.round(p[2] + off);
     seen[sz * N + sx] = 1; q.push([sx, sz]);
     while (q.length) { const [x, z] = q.pop(); for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) { const nx = x + dx, nz = z + dz; if (nx < 0 || nz < 0 || nx >= N || nz >= N || seen[nz * N + nx]) continue; if (__hh.blockedAt(nx - off, nz - off, r)) { seen[nz * N + nx] = 2; continue; } seen[nz * N + nx] = 1; q.push([nx, nz]); } }
-    res[r] = __hh.zoneTargets().map(zt => { for (let x = -zt.r; x <= zt.r; x++) for (let z = -zt.r; z <= zt.r; z++) { const gx = Math.round(zt.x + x + off), gz = Math.round(zt.z + z + off); if (Math.hypot(x, z) <= zt.r && seen[gz * N + gx] === 1) return null; } return zt.type; }).filter(Boolean);
+    // Indoor objectives: cars only need to reach the entrance (9 m); Chase walks in.
+    const INDOOR = new Set(["safehouse", "candyForge", "costume", "garage", "ward", "mutation"]);
+    res[r] = __hh.zoneTargets().map(zt => { const R = r >= 1 && INDOOR.has(zt.type) ? 9 : zt.r; for (let x = -R; x <= R; x++) for (let z = -R; z <= R; z++) { const gx = Math.round(zt.x + x + off), gz = Math.round(zt.z + z + off); if (Math.hypot(x, z) <= R && seen[gz * N + gx] === 1) return null; } return zt.type; }).filter(Boolean);
   }
   return res;
 });
