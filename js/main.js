@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { createWorld } from "./world.js?v=1.1.1";
 import { GRAPHICS_PRESETS, getGraphicsPresetName, setGraphicsPresetName } from "./graphics.js?v=1.1.1";
 import { writeSave, readSave, hasSave } from "./save.js?v=1.1.1";
+import * as audio from "./audio.js?v=1.1.1";
 import { createChaseCharacter, applyChaseCostume, createNoFaceCharacter, costumeStyles } from "./character.js?v=1.1.1";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
@@ -286,7 +287,7 @@ const BASE_EXPOSURE = 1.6;
 // Player settings (persisted separately from saves).
 const SETTINGS_KEY = "hh.settings";
 const settings = Object.assign(
-  { master: 80, music: 60, sfx: 85, brightness: 130, camSensitivity: 100, invertY: false, reduceFlashes: false, showTouch: matchMedia("(pointer: coarse)").matches },
+  { master: 80, music: 60, ambience: 70, sfx: 85, brightness: 130, camSensitivity: 100, invertY: false, reduceFlashes: false, showTouch: matchMedia("(pointer: coarse)").matches },
   (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch { return {}; } })()
 );
 function persistSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* ignore */ } }
@@ -390,8 +391,8 @@ function ensureAudio() {
   listener.musicGain.gain.value = 1.45;
   listener.musicGain.connect(listener.gain);
 
-  listener.sfxGain = listener.ctx.createGain();
-  listener.sfxGain.connect(listener.gain);
+  audio.attachAudio(listener.ctx, listener.gain, listener.musicGain);
+  listener.sfxGain = audio.getBuses().sfx;
   applyAudioSettings();
 }
 
@@ -441,6 +442,13 @@ function playMusicVoice(freq, freqEnd, duration, type = "triangle", vol = 0.06, 
 }
 
 function startSpookyMusic() {
+  if (listener.ctx) {
+    if (listener.ctx.state === "suspended") listener.ctx.resume();
+    audio.startMusic();
+    audio.startAmbience();
+  }
+  return;
+  // eslint-disable-next-line no-unreachable
   if (!listener.ctx || listener.musicTimer) return;
   if (listener.ctx.state === "suspended") {
     listener.ctx.resume();
@@ -473,7 +481,7 @@ function soundUpgrade() {
   setTimeout(() => playTone(495, 990, 0.25, "sine", 0.2), 80);
 }
 function soundFail() { playTone(220, 70, 0.45, "square", 0.3); }
-function soundThunder() { playTone(80, 30, 0.9, "sawtooth", 0.45); }
+function soundThunder() { audio.thunder(Math.random()); }
 
 // WEATHER: RAIN PARTICLES
 const rainCount = 1200;
@@ -575,7 +583,7 @@ function completeMission() {
   if (state.missionComplete) return;
   state.missionComplete = true;
   state.ended = true;
-  soundUpgrade();
+  audio.sting("complete");
   setOverlay(
     "Mission Complete",
     "Safehouse Secured!",
@@ -588,7 +596,7 @@ function failMission(reason = "The timer ran out.") {
   state.missionFailed = true;
   state.ended = true;
   state.screamerTimer = 1.6; // High intensity glitch on death!
-  soundFail();
+  audio.sting("fail");
   setOverlay(
     "Game Over",
     "Chase Was Caught",
@@ -661,6 +669,7 @@ function refreshHUD() {
 }
 
 function resetGame() {
+  audio.setEngine(false);
   state.toastTimer = 0;
   hideToast();
   state.ended = false;
@@ -712,6 +721,7 @@ function resetGame() {
     car.group.position.set(car.x, 0, car.z);
     car.group.rotation.y = car.rotation;
     car.underglow.intensity = 0;
+    world.updateCarSolid(car);
   });
 
   // Reset stashes
@@ -937,8 +947,16 @@ function updatePhysics(dt) {
     }
 
     const hitRadius = bomb.type === "bullet" ? 1.15 : (state.upgrades.stickyEggs ? 2.6 : 1.8);
-    const distToNoFace = noFace ? bomb.position.distanceTo(noFace.group.position) : 999;
-    
+    // Hit test against No-Face's body (a vertical capsule ~3 units tall), not
+    // his feet: horizontal distance counts while the bomb is within his height.
+    let distToNoFace = 999;
+    if (noFace) {
+      const hx = bomb.position.x - noFace.group.position.x, hz = bomb.position.z - noFace.group.position.z;
+      const horiz = Math.hypot(hx, hz);
+      const y = bomb.position.y - noFace.group.position.y;
+      distToNoFace = y > -0.2 && y < 3.4 ? horiz : Math.hypot(horiz, y < 0 ? y : y - 3.4);
+    }
+
     if (bomb.position.y <= 0.05 || distToNoFace < hitRadius || bomb.position.length() > 140) {
       if (bomb.type === "bullet") {
         scene.remove(bomb.mesh);
@@ -1029,6 +1047,8 @@ function applyMovement(dt) {
       state.stamina = Math.min(100, state.stamina + dt * 10);
     }
 
+    if (accelInput * car.speed < 0 && Math.abs(car.speed) > 4) audio.tyreScreech(Math.abs(car.speed) / maxSpeed);
+    else audio.tyreScreech(0);
     car.speed += accelInput * accel * dt;
     car.speed -= Math.sign(car.speed) * drag * dt;
     car.speed = THREE.MathUtils.clamp(car.speed, -maxSpeed * 0.45, maxSpeed);
@@ -1041,10 +1061,11 @@ function applyMovement(dt) {
 
     let collideX = false;
     let collideZ = false;
-    const r = 1.35; // Larger collision boundary for drivable cars
+    const r = 1.2; // Car half-extent used against other solids
 
     for (const solid of world.solids) {
       if (solid.minX === undefined || solid.minZ === undefined) continue;
+      if (solid.car === car) continue; // never collide with itself
 
       if (targetX + r >= solid.minX && targetX - r <= solid.maxX &&
           car.group.position.z + r >= solid.minZ && car.group.position.z - r <= solid.maxZ) {
@@ -1056,6 +1077,11 @@ function applyMovement(dt) {
       }
     }
 
+    if ((collideX || collideZ) && Math.abs(car.speed) > 1.5 && clock.elapsedTime - (car.lastImpact || 0) > 0.4) {
+      car.lastImpact = clock.elapsedTime;
+      audio.impact(Math.abs(car.speed) / maxSpeed);
+    }
+    audio.setEngine(true, car.speed, maxSpeed, Math.abs(accelInput));
     if (!collideX) {
       car.group.position.x = THREE.MathUtils.clamp(targetX, -48, 48);
     } else {
@@ -1066,6 +1092,8 @@ function applyMovement(dt) {
     } else {
       car.speed *= -0.25;
     }
+
+    world.updateCarSolid(car);
 
     // Bind Chase camera focus to car coordinates
     chase.group.position.copy(car.group.position);
@@ -1123,6 +1151,12 @@ function applyMovement(dt) {
       chase.group.position.y = chase.hasAnimations ? 0 : Math.abs(Math.sin(clock.elapsedTime * (sprinting ? 12 : 8.5))) * 0.12;
       chase.currentSpeed = (collideX && collideZ) ? 0 : speed;
 
+      chase.strideDist = (chase.strideDist || 0) + moveStep;
+      const stride = sprinting ? 1.9 : 1.45;
+      if (chase.strideDist >= stride) {
+        chase.strideDist -= stride;
+        audio.footstep(surfaceAt(chase.group.position.x, chase.group.position.z), sprinting);
+      }
       if (Math.random() < (sprinting ? 0.45 : 0.22)) {
         spawnFootstepParticle(chase.group.position, sprinting);
       }
@@ -1474,6 +1508,7 @@ function updateNoFaceAI(dt) {
     state.fear = Math.min(100, state.fear + fearGain);
     state.screamerTimer = 0.85; // Screamer glitch overlay!
     showToast("No-Face got a swipe in.");
+    audio.enemyHit();
     soundFail();
     refreshHUD();
 
@@ -1626,6 +1661,7 @@ function tick() {
     return;
   }
   autosaveTick(realDt);
+  updateGameAudio(realDt);
   chase.updateAnimation?.(dt, { speed: state.driving ? 0 : (chase.currentSpeed || 0), driving: !!state.driving, turning: chase.turning });
 
   // Cauldron smoke particle spawning
@@ -1769,30 +1805,36 @@ function tick() {
     }
   }
 
-  // Move Traffic Cars
+  // Move traffic along the real street lanes (right-hand traffic through the
+  // central intersection), yielding to Chase and other vehicles.
   world.cars.forEach(car => {
-    if (car.type === "traffic") {
-      const speed = 8.5;
-      if (!car.dir) car.dir = "east";
-      
-      if (car.dir === "east") {
-        car.group.position.x += speed * dt;
-        car.group.rotation.y = Math.PI / 2;
-        if (car.group.position.x >= 35) car.dir = "south";
-      } else if (car.dir === "south") {
-        car.group.position.z += speed * dt;
-        car.group.rotation.y = 0;
-        if (car.group.position.z >= 35) car.dir = "west";
-      } else if (car.dir === "west") {
-        car.group.position.x -= speed * dt;
-        car.group.rotation.y = -Math.PI / 2;
-        if (car.group.position.x <= -35) car.dir = "north";
-      } else if (car.dir === "north") {
-        car.group.position.z -= speed * dt;
-        car.group.rotation.y = Math.PI;
-        if (car.group.position.z <= -35) car.dir = "east";
-      }
+    if (car.type !== "traffic") return;
+    if (!car.route) {
+      car.route = [[3,-44],[3,-3],[44,-3],[44,3],[3,3],[3,44],[-3,44],[-3,3],[-44,3],[-44,-3],[-3,-3],[-3,-44]];
+      car.wp = 1;
+      car.group.position.set(3, 0, -30);
+      car.cruise = 0;
     }
+    const p = car.group.position;
+    const [tx, tz] = car.route[car.wp];
+    const dx = tx - p.x, dz = tz - p.z, dist = Math.hypot(dx, dz);
+    if (dist < 0.8) { car.wp = (car.wp + 1) % car.route.length; return; }
+    const heading = Math.atan2(dx, dz);
+    // Smoothly turn toward the next waypoint.
+    let diff = heading - car.angle; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    car.angle += THREE.MathUtils.clamp(diff, -2.4 * dt, 2.4 * dt);
+    car.group.rotation.y = car.angle;
+    // Yield: brake if Chase or another vehicle is ahead in the lane.
+    const fx = Math.sin(car.angle), fz = Math.cos(car.angle);
+    const ahead = (ox, oz, range) => { const rx = ox - p.x, rz = oz - p.z; const along = rx * fx + rz * fz; return along > 0 && along < range && Math.abs(rx * fz - rz * fx) < 2.2; };
+    let target = Math.abs(diff) > 0.6 ? 4 : 8.5;
+    if (!state.driving && ahead(chase.group.position.x, chase.group.position.z, 7)) target = 0;
+    for (const other of world.cars) if (other !== car && ahead(other.group.position.x, other.group.position.z, 6)) target = 0;
+    car.cruise += THREE.MathUtils.clamp(target - car.cruise, -14 * dt, 5 * dt);
+    p.x += fx * car.cruise * dt;
+    p.z += fz * car.cruise * dt;
+    car.speed = car.cruise;
+    world.updateCarSolid(car);
   });
 
   // Kid Rescue Logic
@@ -2315,7 +2357,11 @@ function toggleVehicleDriving() {
     state.driving = false;
     state.activeCar = null;
     
-    chase.group.position.copy(car.group.position).add(new THREE.Vector3(-1.8, 0, 0));
+    audio.setEngine(false);
+    car.speed = 0;
+    const exitSpot = findExitSpot(car);
+    chase.group.position.set(exitSpot.x, 0, exitSpot.z);
+    chase.group.rotation.y = car.angle;
     chase.group.visible = true;
     showToast("Exited vehicle.");
     soundUpgrade();
@@ -2381,6 +2427,11 @@ if (new URLSearchParams(location.search).has("dev")) {
     current: () => currentMissionZone()?.type ?? null,
     // Camera steering for automated walkthroughs (equivalent to mouse look).
     setYaw: (y) => { input.yaw = y; },
+    audioState: () => ({ attached: audio.isAttached(), ctx: listener.ctx?.state ?? "none", buses: Object.keys(audio.getBuses()) }),
+    cars: () => world.cars.map(c => ({ type: c.type || "parked", x: c.group.position.x, z: c.group.position.z, speed: c.speed })),
+    placeNearCar: () => { const c = world.cars.find(c => c.type !== "traffic"); if (!c) return false; chase.group.position.set(c.group.position.x + 1.2, 0, c.group.position.z); return true; },
+    blockedAt: (x, z) => pointBlocked(x, z, 0.5),
+    activeSpeed: () => state.activeCar ? state.activeCar.speed : null,
     noFacePos: () => noFace ? [noFace.group.position.x, noFace.group.position.z] : null,
     solids: () => world.solids.filter(s => s.minX !== undefined).map(s => [s.minX, s.maxX, s.minZ, s.maxZ]),
     target: () => { const z = currentMissionZone(); return z ? { type: z.type, x: z.ring.position.x, z: z.ring.position.z, r: z.radius } : null; },
@@ -2424,7 +2475,7 @@ function applyAudioSettings() {
   const t = listener.ctx.currentTime;
   listener.gain.gain.setTargetAtTime(0.38 * (settings.master / 100), t, 0.05);
   listener.musicGain.gain.setTargetAtTime(1.45 * (settings.music / 100), t, 0.05);
-  if (listener.sfxGain) listener.sfxGain.gain.setTargetAtTime(settings.sfx / 100, t, 0.05);
+  audio.setBusLevels({ ambience: settings.ambience / 100, sfx: settings.sfx / 100 });
 }
 
 // ---------------------------------------------------------------------------
@@ -2487,6 +2538,7 @@ function applySaveData(d) {
     car.group.position.set(clampWorld(finite(s.x, car.x)), 0, clampWorld(finite(s.z, car.z)));
     car.angle = finite(s.angle, car.rotation);
     car.group.rotation.y = car.angle;
+    world.updateCarSolid(car);
   });
   if (state.carUpgrades.underglow !== "none") {
     world.cars.forEach(car => { car.underglow.color.setHex(0x55ff00); car.underglow.intensity = 3.8; });
@@ -2538,6 +2590,7 @@ function setGameplayUiVisible(visible) {
   updateTouchVisibility();
 }
 function openTitle() {
+  audio.setEngine(false);
   state.menu = "title"; state.menuStack = [];
   const btn = document.getElementById("btnContinue");
   const save = readSave();
@@ -2550,6 +2603,7 @@ function openTitle() {
 }
 function openPause() {
   if (state.menu) return;
+  audio.setEngine(false);
   state.menu = "pause"; state.menuStack = [];
   input.forward = 0; input.strafe = 0; input.sprint = false; input.turn = 0;
   pauseStatus.textContent = "";
@@ -2620,6 +2674,7 @@ function bindRange(id, key, apply) {
 bindRange("volMaster", "master", applyAudioSettings);
 bindRange("volMusic", "music", applyAudioSettings);
 bindRange("volSfx", "sfx", () => { applyAudioSettings(); soundPickup(); });
+bindRange("volAmbience", "ambience", applyAudioSettings);
 bindRange("camSensitivity", "camSensitivity");
 // Brightness scales the global night lighting. (Tone-mapping exposure is not
 // applied when rendering through the EffectComposer, so scale lights instead.)
@@ -2759,5 +2814,51 @@ function pollGamepad() {
 }
 
 if (new URLSearchParams(location.search).has("autostart") && new URLSearchParams(location.search).has("dev")) { resetGame(); closeMenus(); } else openTitle();
+// Footstep surface: the two main streets are asphalt; mission buildings are
+// wooden porches/indoors; everything else is grass.
+function surfaceAt(x, z) {
+  for (const zone of world.zones) {
+    if (Math.hypot(x - zone.ring.position.x, z - zone.ring.position.z) < zone.radius + 0.8) return "wood";
+  }
+  if (Math.abs(x) < 8 || Math.abs(z) < 8) return "asphalt";
+  return "grass";
+}
+
+function pointBlocked(x, z, r = 0.6) {
+  if (Math.abs(x) > 47.5 || Math.abs(z) > 47.5) return true;
+  return world.solids.some(s => s.minX !== undefined && x + r > s.minX && x - r < s.maxX && z + r > s.minZ && z - r < s.maxZ);
+}
+
+function findExitSpot(car) {
+  const a = car.angle ?? car.group.rotation.y;
+  const fwd = [Math.sin(a), Math.cos(a)], right = [Math.cos(a), -Math.sin(a)];
+  const p = car.group.position;
+  for (const [dx, dz] of [[-right[0], -right[1]], [right[0], right[1]], [-fwd[0], -fwd[1]], [fwd[0], fwd[1]]]) {
+    for (const d of [2.0, 2.8, 3.6]) {
+      const x = p.x + dx * d, z = p.z + dz * d;
+      if (!pointBlocked(x, z)) return { x, z };
+    }
+  }
+  return { x: p.x, z: p.z };
+}
+
+let lastMissionForSting = state.mission;
+let audioMoodTimer = 0;
+function updateGameAudio(dt) {
+  if (state.mission !== lastMissionForSting) {
+    if (!state.missionComplete && state.mission !== "costume") audio.sting("progress");
+    lastMissionForSting = state.mission;
+  }
+  audioMoodTimer -= dt;
+  const p = chase.group.position;
+  let mood = "street";
+  const ward = world.zones.find(z => z.type === "ward");
+  const safe = world.zones.find(z => z.type === "safehouse");
+  if (ward && Math.hypot(p.x - ward.ring.position.x, p.z - ward.ring.position.z) < 10) mood = "market";
+  if (safe && Math.hypot(p.x - safe.ring.position.x, p.z - safe.ring.position.z) < 6) mood = "safehouse";
+  audio.updateAmbience({ dt, mood, driving: state.driving, enemyDist: noFace ? p.distanceTo(noFace.group.position) : 99, fear: state.fear });
+  audio.setMusicTension(state.fear / 100);
+}
+
 // Start the loop last so every module-level binding above is initialised.
 tick();

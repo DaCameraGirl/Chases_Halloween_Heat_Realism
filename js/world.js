@@ -216,6 +216,14 @@ export function createWorld(scene) {
     ghosts: [],
     candies: [],
     zones: [],
+    updateCarSolid(car) {
+      const a = car.angle ?? car.rotation ?? 0;
+      const hl = 1.5, hw = 0.85; // half length, half width
+      const ex = Math.abs(Math.sin(a)) * hl + Math.abs(Math.cos(a)) * hw;
+      const ez = Math.abs(Math.cos(a)) * hl + Math.abs(Math.sin(a)) * hw;
+      const p = car.group.position;
+      Object.assign(car.solid, { minX: p.x - ex, maxX: p.x + ex, minZ: p.z - ez, maxZ: p.z + ez });
+    },
     signs: [],
     leaves: []
   };
@@ -312,7 +320,24 @@ export function createWorld(scene) {
   });
 
   // ROADS WITH CONCRETE SIDEWALKS, DOUBLE YELLOW STRIPES, AND WOODEN GUARDRAILS
-  function addRoad(x, z, width, depth, rotation = 0) {
+  const ROAD_LAYOUT = [
+    [0, 0, 16, 90, 0],
+    [0, 0, 90, 16, 0],
+    [-26, 14, 38, 12, Math.PI * 0.14],
+    [26, -14, 42, 12, -Math.PI * 0.12]
+  ];
+  // World <-> road-local transforms (matches Object3D rotation.y).
+  const toWorld = (x, z, r, lx, lz) => [x + lx * Math.cos(r) + lz * Math.sin(r), z - lx * Math.sin(r) + lz * Math.cos(r)];
+  const toLocal = (x, z, r, wx, wz) => { const dx = wx - x, dz = wz - z; return [dx * Math.cos(r) - dz * Math.sin(r), dx * Math.sin(r) + dz * Math.cos(r)]; };
+  function nearOtherRoad(self, wx, wz, margin = 3.5) {
+    return ROAD_LAYOUT.some(rd => {
+      if (rd === self) return false;
+      const [lx, lz] = toLocal(rd[0], rd[1], rd[4], wx, wz);
+      return Math.abs(lx) < rd[2] / 2 + margin && Math.abs(lz) < rd[3] / 2 + margin;
+    });
+  }
+
+  function addRoad(x, z, width, depth, rotation = 0, layoutEntry = null) {
     const road = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), asphaltMaterial);
     road.rotation.x = -Math.PI / 2;
     road.rotation.z = rotation;
@@ -375,37 +400,40 @@ export function createWorld(scene) {
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x6e4e3b, roughness: 0.95 });
     const guardGroup = new THREE.Group();
 
-    // Long wood rail
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.22, depth), woodMat);
-    rail.position.set(-width / 2 - 0.1, 0.72, 0);
-    rail.castShadow = true;
-    guardGroup.add(rail);
-
-    // Vertical posts spaced every 6 meters
-    for (let p = -depth / 2; p <= depth / 2; p += 6) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.8, 8), woodMat);
-      post.position.set(-width / 2 - 0.1, 0.4, p);
-      post.castShadow = true;
-      guardGroup.add(post);
+    // Segmented guardrail: 10 m runs with 4 m pedestrian gaps, skipped at
+    // intersections so streets, sidewalks and lots stay connected.
+    const segLen = 10, gap = 4, railX = -width / 2 - 0.1;
+    for (let s = -depth / 2 + 1; s + segLen <= depth / 2 - 1; s += segLen + gap) {
+      const mid = s + segLen / 2;
+      const [cx, cz] = toWorld(x, z, rotation, railX, mid);
+      const [ax, az] = toWorld(x, z, rotation, railX, s);
+      const [bx, bz] = toWorld(x, z, rotation, railX, s + segLen);
+      if (nearOtherRoad(layoutEntry, cx, cz) || nearOtherRoad(layoutEntry, ax, az) || nearOtherRoad(layoutEntry, bx, bz)) continue;
+      if (Math.abs(cx) > 46 || Math.abs(cz) > 46) continue;
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.22, segLen), woodMat);
+      rail.position.set(railX, 0.72, mid);
+      rail.castShadow = true;
+      guardGroup.add(rail);
+      for (const p of [s, mid, s + segLen]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.8, 8), woodMat);
+        post.position.set(railX, 0.4, p);
+        post.castShadow = true;
+        guardGroup.add(post);
+      }
+      // Collision follows the rotated segment (sampled as small boxes along it).
+      const steps = Math.ceil(segLen / 1.5);
+      for (let k = 0; k <= steps; k++) {
+        const [px, pz] = toWorld(x, z, rotation, railX, s + (segLen * k) / steps);
+        world.solids.push({ minX: px - 0.3, maxX: px + 0.3, minZ: pz - 0.3, maxZ: pz + 0.3, maxY: 1.0 });
+      }
     }
 
     guardGroup.position.set(x, 0, z);
     guardGroup.rotation.y = rotation;
     scene.add(guardGroup);
-
-    // Solid collisions so player/cars don't fly off-road through barriers
-    world.solids.push({
-      minX: x - width / 2 - 0.25,
-      maxX: x - width / 2 + 0.25,
-      minZ: z - depth / 2,
-      maxZ: z + depth / 2
-    });
   }
 
-  addRoad(0, 0, 16, 90, 0);
-  addRoad(0, 0, 90, 16, 0);
-  addRoad(-26, 14, 38, 12, Math.PI * 0.14);
-  addRoad(26, -14, 42, 12, -Math.PI * 0.12);
+  for (const rd of ROAD_LAYOUT) addRoad(rd[0], rd[1], rd[2], rd[3], rd[4], rd);
 
   // LAMPS
   function createLamp(x, z) {
@@ -1075,16 +1103,14 @@ export function createWorld(scene) {
     };
     world.cars.push(carData);
 
-    // Collisions for cars
-    world.solids.push({
-      minX: x - 1.45,
-      maxX: x + 1.45,
-      minZ: z - 0.85,
-      maxZ: z + 0.85
-    });
+    // Collision box sized to the car's heading; kept on the car so the
+    // driven car can ignore itself and the box can follow it.
+    carData.solid = { minX: 0, maxX: 0, minZ: 0, maxZ: 0, maxY: 1.8, car: carData };
+    world.updateCarSolid(carData);
+    world.solids.push(carData.solid);
   }
 
-  createCar(-8, 11, 0, 0x7c1e31);
+  createCar(-11.5, 11, 0, 0x7c1e31);
   createCar(14, -5, Math.PI, 0x2a5c7c);
   createCar(21, 5, Math.PI / 2, 0x5d5d5d);
   createCar(-24, -2, -Math.PI / 2, 0x463f7b);

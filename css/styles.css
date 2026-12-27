@@ -540,7 +540,10 @@ code {
   #hud .brand h1 { font-size: 28px; }
   #hud .brand p, #hud .pipeline { display: none; }
   #hud .notes ul { display: none; }
-  #hud .status { max-width: 250px; justify-self: end; }
+  #hud .status { max-width: 290px; justify-self: end; }
+  #hud .stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #hud .stats-grid dt { font-size: 10px; letter-spacing: 0.06em; white-space: nowrap; }
+  #hud .stats-grid > div { min-width: 0; padding: 8px; }
   #hud .stats-grid dd { font-size: 13px; }
   #gpsMinimap { top: 130px; width: 130px; height: 130px; }
 }
