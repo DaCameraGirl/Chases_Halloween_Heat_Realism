@@ -90,3 +90,7 @@ Read this before changing the repository.
   - Android packaging.
   - Future iOS packaging.
   - Branding and QR code.
+
+## Local continuation in progress
+- `feature/controller-readiness` carries controller work. See `HALLOWEEN-HEAT-HANDOFF.md` for its test status. It is not yet a production checkpoint; physical controller acceptance and full gameplay regressions remain outstanding.
+- `feature/chase-integration-private` has an isolated worktree under ignored `private/chase-integration`; candidate GLBs are private and must not be published before owner approval and gameplay acceptance.

@@ -317,7 +317,7 @@ const BASE_EXPOSURE = 1.6;
 // Player settings (persisted separately from saves).
 const SETTINGS_KEY = "hh.settings";
 const settings = Object.assign(
-  { master: 80, music: 60, ambience: 70, sfx: 85, brightness: 130, camSensitivity: 100, camDistance: 4.6, invertY: false, reduceFlashes: false, showTouch: matchMedia("(pointer: coarse)").matches },
+  { master: 80, music: 60, ambience: 70, sfx: 85, brightness: 130, camSensitivity: 100, padSensitivity: 100, padDeadzone: 18, camDistance: 4.6, invertY: false, reduceFlashes: false, showTouch: matchMedia("(pointer: coarse)").matches },
   (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch { return {}; } })()
 );
 function persistSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* ignore */ } }
@@ -335,6 +335,14 @@ const input = {
   lastX: 0,
   lastY: 0
 };
+let inputDevice = "keyboard";
+function setInputDevice(device) {
+  if (inputDevice === "gamepad" && device !== "gamepad") {
+    input.forward = 0; input.strafe = 0; input.sprint = false;
+  }
+  inputDevice = device;
+  document.body.classList.toggle("has-gamepad", device === "gamepad");
+}
 
 const clock = new THREE.Clock();
 const move = new THREE.Vector3();
@@ -1292,7 +1300,7 @@ function updateInteractionPrompt() {
       }
     }
     if (state.driving || carNear) {
-      if (keyEl) keyEl.textContent = "F";
+      if (keyEl) keyEl.textContent = inputDevice === "gamepad" ? "LB" : "F";
       if (hud.promptText) hud.promptText.textContent = state.driving ? (Math.abs(state.activeCar?.speed || 0) > 2 ? "Slow down to get out" : "Get out of the car") : "Get in the car";
       if (hud.promptCard) hud.promptCard.classList.add("show");
       return;
@@ -1300,7 +1308,7 @@ function updateInteractionPrompt() {
     if (hud.promptCard) hud.promptCard.classList.remove("show");
     return;
   }
-  if (keyEl) keyEl.textContent = "E";
+  if (keyEl) keyEl.textContent = inputDevice === "gamepad" ? "X" : "E";
 
   let text = "Press E to interact.";
   if (zone.type === "safehouse") {
@@ -1922,7 +1930,7 @@ function tick() {
   // slow motion; simulation steps stay clamped for stable movement/collision.
   const realDt = Math.min(clock.getDelta(), 0.25);
   const dt = Math.min(realDt, 0.033);
-  pollGamepad();
+  pollGamepad(realDt);
   if (state.menu) {
     // Menus freeze the simulation; keep rendering the live scene behind them.
     updateCamera(Math.min(realDt, 0.033) * 0.3);
@@ -2152,6 +2160,7 @@ window.addEventListener("resize", () => {
 });
 
 window.addEventListener("keydown", (event) => {
+  setInputDevice("keyboard");
   if (event.code === "Escape" || event.code === "KeyP") {
     event.preventDefault();
     if (state.menu === "pause") closeMenus(); else if (!state.menu) openPause();
@@ -2283,6 +2292,7 @@ window.addEventListener("keyup", (event) => {
 // Pointer-lock mouse look (click the scene; Esc releases). Wheel adjusts camera distance.
 document.addEventListener("mousemove", (event) => {
   if (document.pointerLockElement !== canvas || state.menu) return;
+  setInputDevice("keyboard");
   const sens = settings.camSensitivity / 100;
   markCameraInput();
   input.yaw -= event.movementX * 0.0032 * sens;
@@ -2301,6 +2311,7 @@ document.addEventListener("pointerlockchange", () => {
 });
 
 canvas.addEventListener("pointerdown", (event) => {
+  setInputDevice(event.pointerType === "touch" ? "touch" : "keyboard");
   ensureAudio();
   startSpookyMusic();
   
@@ -2926,6 +2937,8 @@ bindRange("volMusic", "music", applyAudioSettings);
 bindRange("volSfx", "sfx", () => { applyAudioSettings(); soundPickup(); });
 bindRange("volAmbience", "ambience", applyAudioSettings);
 bindRange("camSensitivity", "camSensitivity");
+bindRange("padSensitivity", "padSensitivity");
+bindRange("padDeadzone", "padDeadzone");
 // Brightness scales the global night lighting. (Tone-mapping exposure is not
 // applied when rendering through the EffectComposer, so scale lights instead.)
 const baseLightLevels = { ambient: ambientLight.intensity, hemi: hemiLight.intensity, moon: moonLight.intensity };
@@ -2966,6 +2979,7 @@ function updateTouchVisibility() {
 }
 if (touchStick) {
   touchStick.addEventListener("pointerdown", e => {
+    setInputDevice("touch");
     touchState.stickId = e.pointerId;
     touchStick.setPointerCapture(e.pointerId);
     const r = touchStick.getBoundingClientRect();
@@ -2990,7 +3004,7 @@ if (touchStick) {
 touchRoot?.querySelectorAll("button[data-touch]").forEach(b => {
   const t = b.dataset.touch;
   b.addEventListener("pointerdown", e => {
-    e.preventDefault(); ensureAudio();
+    e.preventDefault(); setInputDevice("touch"); ensureAudio();
     if (t === "interact") { chase.playOneShot?.("Grip"); triggerInteraction(); }
     if (t === "jump" && !state.driving) chase.playOneShot?.("Jump");
     if (t === "bomb") { chase.playOneShot?.("Point"); triggerActiveWeapon(); }
@@ -3018,15 +3032,35 @@ canvas.addEventListener("touchend", e => {
 
 // ---------------------------------------------------------------------------
 // Gamepad (standard mapping), polled each frame from tick().
-const padPrev = [];
-let padMoving = false;
-function pollGamepad() {
+let padPrev = [];
+let padIndex = null;
+function pollGamepad(dt) {
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-  const gp = [...pads].find(p => p && p.connected);
-  if (!gp) { if (padMoving) { input.forward = 0; input.strafe = 0; padMoving = false; } return; }
-  const pressed = i => !!gp.buttons[i]?.pressed;
-  const edge = i => { const now = pressed(i); const was = padPrev[i]; padPrev[i] = now; return now && !was; };
-  const dz = v => (Math.abs(v) < 0.18 ? 0 : v);
+  const gp = [...pads].find(p => p && p.connected && p.mapping === "standard");
+  if (!gp || gp.index !== padIndex) {
+    if (padIndex !== null && inputDevice === "gamepad") {
+      input.forward = 0; input.strafe = 0; input.sprint = false;
+      setInputDevice("keyboard");
+      if (!state.menu && !state.ended) { openPause(); showToast("Controller disconnected. Reconnect and press a button to continue."); }
+    }
+    padPrev = [];
+    padIndex = gp?.index ?? null;
+    if (!gp) return;
+  }
+  const now = gp.buttons.map(b => !!b.pressed);
+  const pressed = i => !!now[i];
+  const edge = i => !!now[i] && !padPrev[i];
+  const stick = (x, y) => {
+    const length = Math.min(1, Math.hypot(x, y));
+    const deadzone = THREE.MathUtils.clamp(Number(settings.padDeadzone) || 18, 5, 35) / 100;
+    if (length <= deadzone) return [0, 0];
+    const scale = (length - deadzone) / (1 - deadzone) / Math.hypot(x, y);
+    return [x * scale, y * scale];
+  };
+  const [lx, ly] = stick(gp.axes[0] || 0, gp.axes[1] || 0);
+  const [rx, ry] = stick(gp.axes[2] || 0, gp.axes[3] || 0);
+  const lt = gp.buttons[6]?.value || 0, rt = gp.buttons[7]?.value || 0;
+  if (lx || ly || rx || ry || lt > 0.1 || rt > 0.1 || now.some((v, i) => v && !padPrev[i])) setInputDevice("gamepad");
   if (edge(9)) { if (state.menu === "pause") closeMenus(); else if (!state.menu) openPause(); }
   if (state.menu) {
     const focusables = [...(screens[state.menu]?.querySelectorAll("button:not([disabled]), input, select") || [])];
@@ -3037,23 +3071,25 @@ function pollGamepad() {
     if (el?.type === "range") {
       if (edge(15)) { el.stepUp(); el.dispatchEvent(new Event("input")); }
       if (edge(14)) { el.stepDown(); el.dispatchEvent(new Event("input")); }
+    } else if (el?.tagName === "SELECT" && (edge(15) || edge(14))) {
+      el.selectedIndex = THREE.MathUtils.clamp(el.selectedIndex + (edge(15) ? 1 : -1), 0, el.options.length - 1);
+      el.dispatchEvent(new Event("change", { bubbles: true }));
     }
     if (edge(0)) el?.click?.();
     if (edge(1) && state.menuStack.length) menuBack();
+    padPrev = now;
     return;
   }
-  const lx = dz(gp.axes[0] || 0), ly = dz(gp.axes[1] || 0);
-  if (lx || ly) { input.strafe = lx; input.forward = -ly; padMoving = true; }
-  else if (padMoving) { input.forward = 0; input.strafe = 0; padMoving = false; }
-  const rx = dz(gp.axes[2] || 0), ry = dz(gp.axes[3] || 0);
-  const sens = settings.camSensitivity / 100;
+  if (inputDevice === "gamepad") {
+    input.strafe = lx;
+    input.forward = state.driving && (lt > 0.1 || rt > 0.1) ? rt - lt : -ly;
+    input.sprint = pressed(5);
+  }
+  const sens = THREE.MathUtils.clamp(Number(settings.padSensitivity) || 100, 25, 200) / 100;
   if (rx || ry) markCameraInput();
-  input.yaw -= rx * 0.05 * sens;
+  input.yaw -= rx * 3 * dt * sens;
   if (edge(11)) { settings.camDistance = settings.camDistance > 6 ? 2.8 : Math.min(9, settings.camDistance + 1.6); persistSettings(); }
-  input.pitch = THREE.MathUtils.clamp(input.pitch - ry * 0.035 * sens * (settings.invertY ? -1 : 1), -0.55, 0.9);
-  if (pressed(5)) input.sprint = true;
-  else if (padPrev.sprint) input.sprint = touchState.sprint;
-  padPrev.sprint = pressed(5);
+  input.pitch = THREE.MathUtils.clamp(input.pitch - ry * 2.1 * dt * sens * (settings.invertY ? -1 : 1), -0.55, 0.9);
   if (edge(0) && !state.driving && !state.ended) { chase.seated = false; chase.playOneShot?.("Jump"); }
   if (edge(2)) { chase.playOneShot?.("Grip"); triggerInteraction(); }
   if (edge(3)) { chase.playOneShot?.("Point"); triggerActiveWeapon(); }
@@ -3063,6 +3099,7 @@ function pollGamepad() {
   }
   if (edge(12)) chase.playOneShot?.("Wave");
   if (edge(4)) toggleVehicleDriving();
+  padPrev = now;
 }
 
 if (new URLSearchParams(location.search).has("autostart") && new URLSearchParams(location.search).has("dev")) { resetGame(); closeMenus(); } else openTitle();

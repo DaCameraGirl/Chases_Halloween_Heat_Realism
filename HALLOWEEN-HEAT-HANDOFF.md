@@ -1,5 +1,12 @@
 # Chase's Halloween Heat Realism: handoff and continuation checkpoint
 
+## In-progress controller work (2026-12-27)
+- Branch `feature/controller-readiness` contains controller changes and a physical test checklist in `docs/CONTROLLER_ACCEPTANCE.md`. They are not released or physically accepted.
+- The original smoke suite passed with the initial changes. The expanded suite initially failed intermittently; its synthetic button helper now waits for the game to poll each press and release, and the complete smoke suite passed once after that adjustment. Synthetic Gamepad API input cannot prove hardware acceptance. Repeat focused testing of driving triggers, camera, reconnection and device switching before release.
+- On 2026-12-27 the expanded smoke suite passed again. A subsequent isolated Edge keyboard walkthrough failed: the first leg timed out after 91.4 seconds with zero metres recorded and only two screencast frames. This run is not acceptance evidence. The isolated Edge window was launched hidden; investigate rendering and input delivery before rerunning. Output is in `private/controller-evidence/walkthrough/`. Driving regression was not run.
+- Production remains at the prior checkpoint. Do not merge these changes until the required checks, real-input walkthrough and driving regressions pass. Performance, packaging, branding, character approval and hosting remain open.
+- Personalized character: isolated worktree `private/chase-integration` on `feature/chase-integration-private` holds the delivered GLBs in its ignored `private/candidate/` directory. All three source file hashes matched the supplied SHA256SUMS. No candidate has replaced the game's model. The hero and LOD1 have approximately 337,432 and 228,457 triangles by glTF primitive counts, above the 60,000-triangle contract. Blender and Three.js reports disagree on bounds and show potentially conflicting facial clip motion. Asked AGY for clarification in GLB_FACTORY issue #32. Game config targets 3.1 game units and the current animation controller uses Idle while driving; these need integration validation, not a drop-in assumption.
+
 Recorded on 2026-12-27 by the Perplexity Computer session (owner register entry HP-12).
 
 ## Where everything is

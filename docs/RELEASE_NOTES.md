@@ -1,5 +1,9 @@
 # Release notes
 
+## Controller candidate (not released)
+- Adds controller look sensitivity and dead-zone settings, frame-rate-scaled look, standard-gamepad prompts, trigger driving, menu adjustments and disconnect pause.
+- The browser smoke test passed with synthetic input. Physical controller testing and continuous gameplay acceptance remain pending; an isolated hidden Edge walkthrough timed out without movement and did not provide usable footage. Do not treat this candidate as a production release.
+
 ## 2026-12-27: Movement, navigation, camera, pursuit and HUD (v1.2)
 ### Movement and collision
 - New `js/physics.js` adds a spatial hash, swept circle movement with wall sliding and corner push-out, a camera ray test and a 0.5 m navigation grid with A* and path smoothing.

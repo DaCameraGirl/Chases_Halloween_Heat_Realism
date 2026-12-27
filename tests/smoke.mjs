@@ -24,6 +24,12 @@ const check = (ok, msg) => { console.log(`${ok ? "PASS" : "FAIL"} ${msg}`); if (
 
 const browser = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+// A synthetic standard pad exercises the browser input path, not physical hardware.
+await page.addInitScript(() => {
+  window.__testPad = null;
+  window.__padReads = 0;
+  Object.defineProperty(navigator, "getGamepads", { configurable: true, value: () => { window.__padReads++; return [window.__testPad]; } });
+});
 const errors = [];
 page.on("pageerror", e => errors.push(String(e)));
 page.on("console", m => { if (m.type() === "error" && !/favicon/.test(m.text())) errors.push(m.text()); });
@@ -40,6 +46,38 @@ const visible = sel => page.$eval(sel, el => !el.classList.contains("hidden") &&
 check(await visible("#titleScreen"), "title screen shown on boot");
 check(await page.$eval("#btnContinue", b => b.disabled), "Continue disabled with no save");
 check(await page.evaluate(() => __hh.state.menu === "title"), "simulation paused on title");
+await page.evaluate(() => { window.__testPad = { index: 0, connected: true, mapping: "standard", axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) }; });
+await page.focus('#titleScreen [data-action="new"]');
+await page.waitForTimeout(1000);
+const padButton = async i => {
+  let reads = await page.evaluate(n => { __testPad.buttons[n] = { pressed: true, value: 1 }; return __padReads; }, i);
+  await page.waitForFunction(n => __padReads > n, reads, { timeout: 30000 });
+  reads = await page.evaluate(n => { __testPad.buttons[n] = { pressed: false, value: 0 }; return __padReads; }, i);
+  await page.waitForFunction(n => __padReads > n, reads, { timeout: 30000 });
+};
+await padButton(13);
+check(await page.evaluate(() => document.activeElement?.dataset.action === "settings"), "simulated controller navigates past disabled Continue");
+await padButton(0);
+check(await visible("#settingsScreen"), "simulated controller opens Settings");
+await padButton(1);
+check(await visible("#titleScreen"), "simulated controller returns to title");
+await padButton(0);
+check(await page.evaluate(() => __hh.state.menu === null), "simulated controller starts a game");
+await page.evaluate(() => { __hh.placeAt("costume"); __testPad.axes[0] = 0.05; });
+await page.waitForTimeout(500);
+const padStill = await page.evaluate(() => __hh.chasePos());
+await page.waitForTimeout(500);
+const padStillAfter = await page.evaluate(() => __hh.chasePos());
+check(Math.hypot(padStill[0] - padStillAfter[0], padStill[2] - padStillAfter[2]) < 0.1, "controller dead zone prevents drift");
+await padButton(2);
+check(await page.evaluate(() => __hh.current()) === "garage", "simulated controller interacts with an objective");
+await page.evaluate(() => { __testPad.axes[0] = 0; __testPad.axes[1] = -1; __testPad.buttons[5] = { pressed: true, value: 1 }; });
+await page.waitForTimeout(500);
+await page.evaluate(() => { window.__testPad = null; });
+await page.waitForTimeout(800);
+check(await page.evaluate(() => __hh.state.menu === "pause"), "disconnect during gameplay pauses the game");
+await page.reload();
+await page.waitForFunction(() => window.__hh && __hh.state.menu === "title", null, { timeout: 60000 });
 for (const [action, screen] of [["settings", "#settingsScreen"], ["controls", "#controlsScreen"], ["credits", "#creditsScreen"]]) {
   await page.click(`#titleScreen [data-action="${action}"]`);
   check(await visible(screen), `title > ${action} opens`);
