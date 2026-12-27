@@ -77,6 +77,14 @@ function normalizeLoadedCharacter(root, config) {
   root.rotation.set(rotationX, rotationY, rotationZ);
   root.scale.setScalar(config.scale ?? 1);
 
+  // Skinned-mesh bind-pose bounds are unreliable; when the asset's native
+  // height is known (GLB Factory handoff: 1.80 m, feet at y = 0), scale directly.
+  if (config.nativeHeight > 0 && config.targetHeight > 0) {
+    root.scale.multiplyScalar(config.targetHeight / config.nativeHeight);
+    root.position.add(new THREE.Vector3(positionX, positionY, positionZ));
+    return;
+  }
+
   box.setFromObject(boundsNode);
   box.getSize(size);
   if (config.targetHeight > 0 && size.y > 0.0001) {
