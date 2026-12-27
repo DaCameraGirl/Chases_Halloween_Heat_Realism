@@ -1797,5 +1797,6 @@ export function createWorld(scene, assets = null) {
     });
   }
 
+  world.roadLayout = ROAD_LAYOUT;
   return world;
 }

@@ -1,5 +1,81 @@
 # Release notes
 
+## 2026-12-27: Movement, navigation, camera, pursuit and HUD (v1.2)
+### Movement and collision
+- New `js/physics.js` adds a spatial hash, swept circle movement with wall sliding and corner push-out, a camera ray test and a 0.5 m navigation grid with A* and path smoothing.
+- Chase now slides along walls and corners instead of locking up against them.
+- His walk and run animation follows the speed he actually achieves, so blocked input plays idle rather than running in place.
+### Navigation and guidance
+- Each objective is marked by an A* route that updates every 0.4 s:
+  - glowing breadcrumbs on the ground;
+  - an orange arrow with the remaining distance;
+  - a dashed line on the new camera-up circular minimap, which also shows roads, buildings, cars, No-Face and the objective;
+  - a light beam over the objective.
+- Contextual prompts: E for zone actions (including "hotwire the hearse" during the garage mission), and F to get in or out of cars.
+### Camera
+- Over-the-shoulder follow camera:
+  - Pointer-lock mouse look and right-stick orbit.
+  - Mouse wheel or R3 sets the distance (2.5 to 9 m).
+  - Ray-tested collision that snaps in fast and eases out slowly.
+  - Lifts over Chase's head when close.
+  - Auto-recentres behind him after 2.2 s without camera input.
+- Separate driving camera with heading look-ahead and reverse framing.
+### Pursuit
+- No-Face pathfinds around buildings, and his knockbacks respect walls.
+- He recoils for 1 s after each hit, and his hit interval is 2.2 s.
+- Escape:
+  - Inside the Safehouse he cannot hurt Chase.
+  - Breaking line of sight at more than 22 m makes him lose the trail for up to 14 s.
+- His lightning ambush only lands at a tree 18 to 40 m away.
+- Restart resets his path and trail state, along with the camera.
+### HUD
+- Compact objective card, vitals (HP, stamina, fear), pursuit status chip and inventory chips.
+- Details and stats moved to Tab.
+- Fullscreen via Alt+Enter or the pause menu.
+- Updated controls screen.
+
+## 2026-12-27: Visual reconstruction (main 4044389, PRs 18 to 21)
+### City kit (Blender, original)
+- New asset pipeline in `tools/blender` (Blender 5.1, headless). The geometry is procedural and every texture is generated with numpy. No third-party assets are used.
+- Vehicles: sedan, SUV and taxi (about 13,700 triangles each).
+  - Lofted bodywork with wheel arches.
+  - Treaded tyres, five-spoke rims, brake discs and calipers.
+  - Glass, head, tail and indicator lights, bumpers, grille, mirrors, plates and trim.
+- Buildings: five enterable shops and four house types.
+  - Shops have storefront display windows, a canvas awning and interior finishes.
+  - Houses have clapboard or brick walls, lit framed windows, shutters, porches, chimneys and gutters.
+- Nature and props:
+  - Trees: autumn oak with leaf canopy, bare tree and pine.
+  - Street furniture: hedge, cast-iron street lamp, hydrant, mailbox, bin, bench, picket fence, stop sign, headstones and utility pole.
+- Ground: asphalt, sidewalk, curb and lawn, each with colour and normal maps (WebP).
+
+### World
+- Cars face the direction they travel; the old bodies drove sideways. They are now real-world size.
+- Wheels spin, the front wheels steer, and the body pitches and rolls.
+- Streets: curbs, zebra crossings, stop bars and edge lines. The guardrails are removed.
+- The north-south avenue now ends at the Hex Market instead of running through it.
+- The south-east connector is re-routed, so it links both avenues and clears the Hearse Garage.
+- Lamps and utility poles moved off the roadway onto the sidewalks.
+- Seven new houses, each with a front path, mailbox, fence, hedges, bin and tree. Benches, hydrants, stop signs and shop driveways were added too.
+
+### Rendering
+- An OutputPass ends the post-processing chain, so every preset gets ACES tone mapping. Whites no longer clip and bloom.
+- Only large silhouettes cast shadows.
+- Medium preset changed: 3 extra lights and a 0.85 render scale.
+
+### Driving and balance (PRs 18 to 20)
+- Car collision samples the nose, centre and tail. A car touching a post can always reverse out; before, cars became permanently trapped.
+- No-Face cannot hit Chase through a moving car, and ramming him at speed stuns him.
+- No-Face contact damage was rebalanced: 1.6 s between hits, plus knockback.
+- Traffic follows the right-hand lanes through the central intersection and brakes for Chase and other vehicles.
+- New procedural sounds: candy pickup, candy bomb throw and burst, stun, menu clicks, victory, brakes, car doors and leaf rustle. Ambience ducks while menus are open.
+
+### Evidence (HP AIO, local)
+- Performance at 1920x1080: Low 43.6 fps (p95 33.5 ms); Medium 26.1 fps.
+- Real five-mission walkthrough with sound on Low: completed in 58.8 s at 43.7 fps.
+  - Recording: `C:\Users\enter\HalloweenHeat_Evidence\campaign_new_city_2026-12-27_low.mp4`.
+
+
 ## 2026-12-27: Production shell (main fb4c525, PRs 3 to 14)
 ### Privacy
 - Removed all five private reference photos from the current tree and from the deployed site. They are kept locally off-repo.
