@@ -48,6 +48,8 @@ for (const [action, screen] of [["settings", "#settingsScreen"], ["controls", "#
 // Settings persist
 await page.click('#titleScreen [data-action="settings"]');
 await page.$eval("#volMusic", el => { el.value = "35"; el.dispatchEvent(new Event("input")); });
+await page.$eval("#volAmbience", el => { el.value = "40"; el.dispatchEvent(new Event("input")); });
+check(await page.evaluate(() => JSON.parse(localStorage.getItem("hh.settings")).ambience === 40), "ambience volume setting persists");
 check(await page.evaluate(() => JSON.parse(localStorage.getItem("hh.settings")).music === 35), "music volume setting persists");
 await page.click('#settingsScreen [data-action="back"]');
 await page.click('#titleScreen [data-action="new"]');
@@ -112,6 +114,30 @@ await page.keyboard.press("Escape"); await page.click('#pauseScreen [data-action
 check(await visible("#titleScreen"), "Quit to Title returns to title");
 await page.click('#titleScreen [data-action="new"]'); await page.waitForTimeout(300);
 check(await page.evaluate(() => __hh.state.mission) === "costume", "New Game starts fresh");
+
+// Audio: buses exist after a user gesture; ambience setting persists.
+const au = await page.evaluate(() => __hh.audioState());
+check(au.attached && ["music", "ambience", "sfx", "master"].every(b => au.buses.includes(b)), "audio engine attached with music/ambience/sfx buses");
+
+// Driving: enter, accelerate, brake/reverse, steer, exit to a free spot.
+await page.keyboard.press("r"); await page.waitForTimeout(300);
+await page.evaluate(() => __hh.placeNearCar()); await page.waitForTimeout(200);
+await page.keyboard.press("f"); await page.waitForTimeout(300);
+check(await page.evaluate(() => __hh.state.driving), "F enters a parked vehicle");
+const c0 = await page.evaluate(() => __hh.chasePos());
+await page.keyboard.down("w"); await page.waitForTimeout(1200);
+const vmax = await page.evaluate(() => Math.max(...__hh.cars().map(c => Math.abs(c.speed || 0))));
+await page.keyboard.up("w");
+check(vmax > 2, "W accelerates the vehicle (" + vmax.toFixed(1) + ")");
+await page.keyboard.down("s"); await page.waitForTimeout(900); await page.keyboard.up("s");
+const vAfterBrake = await page.evaluate(() => Math.max(...__hh.cars().map(c => Math.abs(c.speed || 0))));
+check(vAfterBrake < vmax, "S brakes the vehicle");
+const c1 = await page.evaluate(() => __hh.chasePos());
+check(Math.hypot(c1[0] - c0[0], c1[2] - c0[2]) > 1, "vehicle actually travels");
+await page.keyboard.press("f"); await page.waitForTimeout(300);
+const ex = await page.evaluate(() => __hh.chasePos());
+check(!(await page.evaluate(() => __hh.state.driving)), "F exits the vehicle");
+check(!(await page.evaluate(([x, z]) => __hh.blockedAt(x, z), [ex[0], ex[2]])), "exit spot is not inside a wall");
 
 // Restart and failure handling.
 await page.keyboard.press("r"); await page.waitForTimeout(400);
