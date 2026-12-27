@@ -113,8 +113,11 @@ for (const tg of (process.env.DRIVE_DEBUG ? targets.slice(0, 1) : targets)) {
     if (await ev("__hh.state.missionFailed")) { report.failed = "Chase was caught while driving"; break; }
     const d = await ev("__hh.drive()"); if (!d) break;
     maxSpeed = Math.max(maxSpeed, Math.abs(d.speed));
-    if (Math.hypot(tg.x - d.x, tg.z - d.z) < Math.max(5, tg.r + 3)) { leg.arrived = true; break; }
-    if (!path) { solids = await ev("__hh.solids()"); buildGrid(); path = findPath(d.x, d.z, tg.x, tg.z); pi = 0; }
+    // Shop objectives are indoors: by car, parking at the storefront entrance counts; Chase walks in.
+    const INDOOR = new Set(["safehouse", "candyForge", "costume", "garage", "ward", "mutation"]);
+    if (Math.hypot(tg.x - d.x, tg.z - d.z) < (INDOOR.has(tg.type) ? 9 : Math.max(5, tg.r + 3))) { leg.arrived = true; break; }
+    // Replan every 2.5 s: traffic moves and blocks the old route.
+    if (!path || Date.now() - (leg._plannedAt || 0) > 2500) { solids = await ev("__hh.solids(true)"); buildGrid(); path = findPath(d.x, d.z, tg.x, tg.z) || path; pi = 0; leg._plannedAt = Date.now(); }
     while (pi < path.length - 1 && Math.hypot(path[pi][0] - d.x, path[pi][1] - d.z) < 3) pi++;
     const look = path[Math.min(pi + 2, path.length - 1)];
     const want = Math.atan2(look[0] - d.x, look[1] - d.z);
@@ -133,7 +136,7 @@ for (const tg of (process.env.DRIVE_DEBUG ? targets.slice(0, 1) : targets)) {
     await sleep(60);
   }
   leg.seconds = +((Date.now() - ls) / 1000).toFixed(1);
-  report.legs.push(leg);
+  delete leg._plannedAt; report.legs.push(leg);
   const p = await ev("__hh.drive()"); console.log("LEG " + JSON.stringify({ ...leg, at: p && [+p.x.toFixed(1), +p.z.toFixed(1)], target: [tg.x, tg.z] }));
   await A(false); await D(false); await W(false); await S(true); await sleep(900); await S(false);
 }

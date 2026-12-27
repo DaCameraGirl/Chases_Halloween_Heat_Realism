@@ -667,6 +667,8 @@ export function createWorld(scene, assets = null) {
     world.solids.push(
       // Back wall
       { minX: x - r, maxX: x + r, minZ: z - r, maxZ: z - r + wallThick },
+      // Open front: vehicles only are blocked
+      { minX: x - r, maxX: x + r, minZ: z + r - 0.3, maxZ: z + r + 0.4, carOnly: true, maxY: 1.1 },
       // Left wall
       { minX: x - r, maxX: x - r + wallThick, minZ: z - r, maxZ: z + r },
       // Right wall
@@ -975,6 +977,8 @@ export function createWorld(scene, assets = null) {
         { minX: config.x + halfW - wallDepth, maxX: config.x + halfW, minZ: config.z - halfD, maxZ: config.z + halfD },
         { minX: config.x - halfW, maxX: config.x + halfW, minZ: config.z - halfD, maxZ: config.z - halfD + wallDepth }
       );
+      // Vehicles cannot drive in through the storefront; Chase walks through.
+      world.solids.push({ minX: config.x - halfW, maxX: config.x + halfW, minZ: config.z + halfD - 0.3, maxZ: config.z + halfD + 0.4, carOnly: true, maxY: 1.1 });
       if (model) {
         // Display windows either side of the 3.2 m entrance are solid.
         for (const s of [-1, 1]) {
@@ -1044,7 +1048,7 @@ export function createWorld(scene, assets = null) {
     for (const [x, z, r] of [[9.2, 9.2, 0], [-9.2, 9.2, Math.PI / 2], [9.2, -9.2, -Math.PI / 2], [-9.2, -9.2, Math.PI]]) addProp("stop_sign", x, z, r, 0.15);
     for (const [x, z] of [[9.6, 12.5], [-9.6, -12.5], [-9.6, 22], [9.6, -24]]) addProp("hydrant", x, z, 0, 0.25);
     for (const [x, z, r] of [[-12.5, 29, 0], [26.5, 36.5, Math.PI], [4.5, -29.5, 0], [-6.5, -29.5, 0]]) addProp("bench", x, z, r, 0.5);
-    for (const [x, z] of [[-23.5, 37], [27, 35.5], [5.8, -30], [36.5, -14.5]]) addProp("trashcan", x, z, 0, 0.3);
+    for (const [x, z] of [[-23.5, 37], [27, 35.5], [-6.8, -36.5], [36.5, -14.5]]) addProp("trashcan", x, z, 0, 0.3);
     // Driveways/footpaths from the avenue to each shop entrance.
     for (const [x0, z0, x1, z1] of [[-10.2, 38, -18, 38], [10.2, 36, 22, 36], [10.2, -16, 33, -14.6]]) {
       const len = Math.hypot(x1 - x0, z1 - z0);

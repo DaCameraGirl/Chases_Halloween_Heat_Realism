@@ -1115,34 +1115,21 @@ function applyMovement(dt) {
     const targetX = car.group.position.x + Math.sin(car.angle) * moveStep;
     const targetZ = car.group.position.z + Math.cos(car.angle) * moveStep;
 
-    // Front and rear collision samples follow the car's heading, so the nose and tail
-    // collide instead of a single square box. A move is blocked only if it pushes a
-    // sample deeper into a solid, so a car touching a post can always back away.
-    let collideX = false;
-    let collideZ = false;
-    const r = 1.05;
-    const fx = Math.sin(car.angle), fz = Math.cos(car.angle);
+    // Three heading-aligned circles (nose, centre, tail) slide along solids with
+    // push-out, so posts and corners deflect the car instead of wedging it.
     const dX = targetX - car.group.position.x, dZ = targetZ - car.group.position.z;
-    for (const off of [1.25, 0, -1.25]) {
-      const px = car.group.position.x + fx * off, pz = car.group.position.z + fz * off;
-      for (const solid of world.solids) {
-        if (solid.minX === undefined || solid.minZ === undefined) continue;
-        if (solid.car === car) continue; // never collide with itself
-        if ((solid.maxY ?? 99) < 0.25) continue;
-        const cx = (solid.minX + solid.maxX) / 2, cz = (solid.minZ + solid.maxZ) / 2;
-        if (dX && px + dX + r >= solid.minX && px + dX - r <= solid.maxX && pz + r >= solid.minZ && pz - r <= solid.maxZ && Math.sign(dX) === Math.sign(cx - px)) collideX = true;
-        if (dZ && px + r >= solid.minX && px - r <= solid.maxX && pz + dZ + r >= solid.minZ && pz + dZ - r <= solid.maxZ && Math.sign(dZ) === Math.sign(cz - pz)) collideZ = true;
-      }
-    }
-    if ((collideX || collideZ) && Math.abs(car.speed) > 1.5 && clock.elapsedTime - (car.lastImpact || 0) > 0.4) {
+    const hit = carSlide(car, dX, dZ);
+    if (hit && Math.abs(car.speed) > 1.5 && clock.elapsedTime - (car.lastImpact || 0) > 0.4) {
       car.lastImpact = clock.elapsedTime;
       audio.impact(Math.abs(car.speed) / maxSpeed);
     }
     audio.setEngine(true, car.speed, maxSpeed, Math.abs(accelInput));
-    if (!collideX) car.group.position.x = THREE.MathUtils.clamp(targetX, -48, 48);
-    if (!collideZ) car.group.position.z = THREE.MathUtils.clamp(targetZ, -48, 48);
-    if (collideX && collideZ) car.speed *= -0.3;          // head-on: bounce back
-    else if (collideX || collideZ) car.speed *= 0.85;   // glancing: slide along it
+    if (hit) {
+      // Lose speed in proportion to how square-on the impact was.
+      const want = Math.hypot(dX, dZ), got = hit.moved;
+      const ratio = want > 1e-4 ? got / want : 1;
+      car.speed *= ratio < 0.3 ? -0.25 : 0.6 + 0.4 * ratio;
+    }
     animateCarRig(car, steerInput, dt);
 
     world.updateCarSolid(car);
@@ -1688,6 +1675,7 @@ function cameraObstructionT(from, to) {
   const dx = to.x - from.x, dz = to.z - from.z;
   for (const s of world.solids) {
     if (s.minX === undefined) continue;
+    if (s.carOnly) continue;
     const top = s.maxY ?? 6;
     const minX = s.minX - pad, maxX = s.maxX + pad, minZ = s.minZ - pad, maxZ = s.maxZ + pad;
     if (from.x > minX && from.x < maxX && from.z > minZ && from.z < maxZ) continue; // focus inside (e.g. indoors)
@@ -1832,6 +1820,39 @@ function drawMinimap() {
   ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(6, 6); ctx.lineTo(0, 3); ctx.lineTo(-6, 6); ctx.closePath(); ctx.fill(); ctx.stroke();
   ctx.restore();
   ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(R, R, R - 1, 0, Math.PI * 2); ctx.stroke();
+}
+
+function carSlide(car, dX, dZ) {
+  const idx = solidIndex(), R = 1.0, p = car.group.position;
+  const fx = Math.sin(car.angle), fz = Math.cos(car.angle);
+  const len = Math.hypot(dX, dZ), steps = Math.max(1, Math.ceil(len / 0.3));
+  const x0 = p.x, z0 = p.z; let any = false; const tmp = [];
+  for (let i = 0; i <= steps; i++) {
+    if (i > 0) { p.x += dX / steps; p.z += dZ / steps; }
+    for (let iter = 0; iter < 3; iter++) {
+      let px = 0, pz = 0, n = 0;
+      for (const off of [1.3, 0, -1.3]) {
+        const sx = p.x + fx * off, sz = p.z + fz * off;
+        for (const so of idx.query(sx, sz, R + 0.5, tmp)) {
+          if (so.car === car || so.walkable || (so.maxY ?? 99) < 0.25) continue;
+          const cx = Math.max(so.minX, Math.min(sx, so.maxX)), cz = Math.max(so.minZ, Math.min(sz, so.maxZ));
+          let ex = sx - cx, ez = sz - cz; const d2 = ex * ex + ez * ez;
+          if (d2 >= R * R) continue;
+          let d = Math.sqrt(d2);
+          if (d < 1e-5) { // centre inside the box: push out along the shallowest axis
+            const l = sx - so.minX, r = so.maxX - sx, t = sz - so.minZ, btm = so.maxZ - sz, m = Math.min(l, r, t, btm);
+            ex = m === l ? -1 : m === r ? 1 : 0; ez = m === t ? -1 : m === btm ? 1 : 0; d = 0;
+            px += ex * (m + R); pz += ez * (m + R);
+          } else { px += ex / d * (R - d); pz += ez / d * (R - d); }
+          n++;
+        }
+      }
+      if (!n) break;
+      any = true; p.x += px; p.z += pz;
+    }
+  }
+  p.x = THREE.MathUtils.clamp(p.x, -48, 48); p.z = THREE.MathUtils.clamp(p.z, -48, 48);
+  return any ? { moved: Math.hypot(p.x - x0, p.z - z0) } : null;
 }
 
 function updateCamera(dt) {
@@ -2658,7 +2679,7 @@ if (new URLSearchParams(location.search).has("dev")) {
     audioFx: () => ["candy","bombThrow","bombBurst","stun","uiClick","victory","brake","carDoor","purchase","setMenuDuck"].filter(k => typeof audio[k] === "function").length,
     activeSpeed: () => state.activeCar ? state.activeCar.speed : null,
     noFacePos: () => noFace ? [noFace.group.position.x, noFace.group.position.z] : null,
-    solids: () => world.solids.filter(s => s.minX !== undefined && !(state.activeCar && s.car === state.activeCar)).map(s => [s.minX, s.maxX, s.minZ, s.maxZ]),
+    solids: (vehicle = false) => world.solids.filter(s => s.minX !== undefined && (vehicle || !s.carOnly) && !(state.activeCar && s.car === state.activeCar)).map(s => [s.minX, s.maxX, s.minZ, s.maxZ]),
     target: () => { const z = currentMissionZone(); return z ? { type: z.type, x: z.ring.position.x, z: z.ring.position.z, r: z.radius } : null; },
     renderInfo: () => { let lights = 0, meshes = 0, transparent = 0; scene.traverse(o => { if (o.isLight) lights++; if (o.isMesh) { meshes++; if (o.material?.transparent) transparent++; } }); return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geoms: renderer.info.memory.geometries, tex: renderer.info.memory.textures, programs: renderer.info.programs?.length, lights, meshes, transparent }; }
   };
