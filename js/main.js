@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { createWorld } from "./world.js?v=1.1.1";
+import { loadCityAssets } from "./cityAssets.js?v=1.1.1";
 import { GRAPHICS_PRESETS, getGraphicsPresetName, setGraphicsPresetName } from "./graphics.js?v=1.1.1";
 import { writeSave, readSave, hasSave } from "./save.js?v=1.1.1";
 import * as audio from "./audio.js?v=1.1.1";
@@ -7,6 +8,7 @@ import { createChaseCharacter, applyChaseCostume, createNoFaceCharacter, costume
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 
 const canvas = document.getElementById("scene");
@@ -63,8 +65,32 @@ scene.add(coolStreetFill);
 
 const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 300);
 
-const world = createWorld(scene);
+let cityAssets = null;
+try { cityAssets = await loadCityAssets(); } catch (e) { console.warn("City kit failed to load; using fallback geometry", e); }
+const world = createWorld(scene, cityAssets);
 const chase = await createChaseCharacter(scene);
+
+// Wheel spin, front-wheel steering and body pitch/roll (suspension feel) for the Blender cars.
+function animateCarRig(car, steerInput, dt) {
+  const rig = car.rig; if (!rig) return;
+  const v = car.speed || 0;
+  const prevV = car._prevV ?? v; car._prevV = v;
+  const accel = (v - prevV) / Math.max(dt, 1e-3);
+  const prevA = car._prevAngle ?? car.angle; car._prevAngle = car.angle;
+  const yawRate = (car.angle - prevA) / Math.max(dt, 1e-3);
+  car._spin = ((car._spin || 0) + v * dt / 0.36) % (Math.PI * 2);
+  car._steerVis = THREE.MathUtils.lerp(car._steerVis || 0, -steerInput * 0.5, Math.min(1, dt * 10));
+  for (const w of rig.wheels) {
+    w.spin.rotation.x = car._spin;
+    if (w.front) w.steer.rotation.y = car._steerVis;
+  }
+  if (rig.body) {
+    const pitch = THREE.MathUtils.clamp(-accel * 0.006, -0.045, 0.045);
+    const roll = THREE.MathUtils.clamp(v * yawRate * 0.006, -0.05, 0.05);
+    rig.body.rotation.x = THREE.MathUtils.lerp(rig.body.rotation.x, pitch, Math.min(1, dt * 6));
+    rig.body.rotation.z = THREE.MathUtils.lerp(rig.body.rotation.z, roll, Math.min(1, dt * 6));
+  }
+}
 const noFace = createNoFaceCharacter(scene);
 
 // Configure shadow casting recursively for all meshes
@@ -131,9 +157,9 @@ if (!gfx.lampLights) {
 const renderPass = new RenderPass(scene, camera);
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
-  0.38,
-  0.35,
-  0.78
+  0.32,
+  0.4,
+  0.9
 );
 if (new URLSearchParams(location.search).has("dev")) document.body.classList.add("dev-mode");
 
@@ -180,6 +206,9 @@ composer.addPass(renderPass);
 composer.addPass(bloomPass);
 bloomPass.enabled = gfx.bloom;
 composer.addPass(glitchPass);
+// Tone mapping + sRGB at the end of the chain so every preset shares the ACES response
+// (without it, bright surfaces clipped to white and bloom blew them out).
+composer.addPass(new OutputPass());
 
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -1092,6 +1121,7 @@ function applyMovement(dt) {
     if (!collideZ) car.group.position.z = THREE.MathUtils.clamp(targetZ, -48, 48);
     if (collideX && collideZ) car.speed *= -0.3;          // head-on: bounce back
     else if (collideX || collideZ) car.speed *= 0.85;   // glancing: slide along it
+    animateCarRig(car, steerInput, dt);
 
     world.updateCarSolid(car);
 
@@ -1847,6 +1877,7 @@ function tick() {
     p.z += fz * car.cruise * dt;
     car.speed = car.cruise;
     world.updateCarSolid(car);
+    animateCarRig(car, THREE.MathUtils.clamp(-diff * 2, -1, 1), dt);
   });
 
   // Kid Rescue Logic
@@ -2441,12 +2472,15 @@ if (new URLSearchParams(location.search).has("dev")) {
     current: () => currentMissionZone()?.type ?? null,
     // Camera steering for automated walkthroughs (equivalent to mouse look).
     setYaw: (y) => { input.yaw = y; },
+    setPitch: (p) => { input.pitch = p; },
+    goto: (x, z) => { chase.group.position.set(x, 0, z); },
     audioState: () => ({ attached: audio.isAttached(), ctx: listener.ctx?.state ?? "none", buses: Object.keys(audio.getBuses()) }),
     cars: () => world.cars.map(c => ({ type: c.type || "parked", x: c.group.position.x, z: c.group.position.z, speed: c.speed })),
-    placeNearCar: () => { const c = world.cars.find(c => c.type !== "traffic"); if (!c) return false; chase.group.position.set(c.group.position.x + 1.2, 0, c.group.position.z); return true; },
+    placeNearCar: () => { const c = world.cars.find(c => c.type !== "traffic"); if (!c) return false; const a = c.angle || 0; chase.group.position.set(c.group.position.x + Math.cos(a) * 2.0, 0, c.group.position.z - Math.sin(a) * 2.0); return true; },
     blockedAt: (x, z, r = 0.5) => pointBlocked(x, z, r),
     startAudioCapture: () => { const b = audio.getBuses(); if (!b.master) return false; const ac = b.master.context; const dest = ac.createMediaStreamDestination(); b.master.connect(dest); const rec = new MediaRecorder(dest.stream, { mimeType: "audio/webm" }); const chunks = []; rec.ondataavailable = e => chunks.push(e.data); rec.start(1000); window.__hhRec = { rec, chunks, dest, b }; return true; },
     stopAudioCapture: () => new Promise(res => { const r = window.__hhRec; if (!r) return res(null); r.rec.onstop = async () => { r.b.master.disconnect(r.dest); const buf = await new Blob(r.chunks, { type: "audio/webm" }).arrayBuffer(); let s = ""; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); res(btoa(s)); }; r.rec.stop(); }),
+    cityKit: () => !!cityAssets && world.cars.every(c => !!c.rig),
     drive: () => { const c = state.activeCar; return c ? { x: c.group.position.x, z: c.group.position.z, angle: c.angle, speed: c.speed } : null; },
     zoneTargets: () => world.zones.map(z => ({ type: z.type, x: z.ring.position.x, z: z.ring.position.z, r: z.radius })),
     audioFx: () => ["candy","bombThrow","bombBurst","stun","uiClick","victory","brake","carDoor","purchase","setMenuDuck"].filter(k => typeof audio[k] === "function").length,

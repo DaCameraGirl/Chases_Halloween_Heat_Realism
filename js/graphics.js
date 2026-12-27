@@ -1,8 +1,8 @@
-﻿// Graphics quality presets. Chosen once at startup (renderer antialiasing
+// Graphics quality presets. Chosen once at startup (renderer antialiasing
 // cannot change at runtime); switching saves the choice and reloads.
 export const GRAPHICS_PRESETS = {
   low:    { label: "Low",    pixelRatio: 1.0,  antialias: false, shadows: false, shadowMapSize: 512,  bloom: false, lampLights: false, extraLights: 0, renderScale: 0.75 },
-  medium: { label: "Medium", pixelRatio: 1.0,  antialias: false, shadows: true,  shadowMapSize: 1024, bloom: true,  lampLights: false, extraLights: 6, renderScale: 1 },
+  medium: { label: "Medium", pixelRatio: 1.0,  antialias: false, shadows: true,  shadowMapSize: 1024, bloom: true,  lampLights: false, extraLights: 3, renderScale: 0.85 },
   high:   { label: "High",   pixelRatio: 1.5,  antialias: true,  shadows: true,  shadowMapSize: 2048, bloom: true,  lampLights: true,  extraLights: Infinity, renderScale: 1 }
 };
 

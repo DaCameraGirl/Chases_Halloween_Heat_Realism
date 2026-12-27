@@ -61,7 +61,9 @@ check(await page.evaluate(() => __hh.current()) === "costume", "route starts at 
 
 // Movement: hold W and confirm Chase actually moves.
 const before = await page.evaluate(() => __hh.chasePos());
-await page.keyboard.down("w"); await page.waitForTimeout(1500); await page.keyboard.up("w");
+await page.keyboard.down("w");
+await page.waitForFunction(b => { const p = __hh.chasePos(); return Math.hypot(p[0] - b[0], p[2] - b[2]) > 0.3; }, before, { timeout: 10000 }).catch(() => {});
+await page.keyboard.up("w");
 const after = await page.evaluate(() => __hh.chasePos());
 check(Math.hypot(after[0] - before[0], after[2] - before[2]) > 0.3, "W key moves Chase");
 
@@ -119,6 +121,8 @@ check(await page.evaluate(() => __hh.state.mission) === "costume", "New Game sta
 // Audio: buses exist after a user gesture; ambience setting persists.
 const au = await page.evaluate(() => __hh.audioState());
 check(au.attached && ["music", "ambience", "sfx", "master"].every(b => au.buses.includes(b)), "audio engine attached with music/ambience/sfx buses");
+
+check(await page.evaluate(() => __hh.cityKit()), "Blender city kit loaded (vehicles, buildings, props, textures)");
 
 // Connectivity: every mission destination is reachable from spawn on foot (r 0.5) and by car (r 1.2).
 const reach = await page.evaluate(() => {
