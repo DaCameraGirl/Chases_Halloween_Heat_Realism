@@ -40,7 +40,7 @@ const visible = sel => page.$eval(sel, el => !el.classList.contains("hidden") &&
 check(await visible("#titleScreen"), "title screen shown on boot");
 check(await page.$eval("#btnContinue", b => b.disabled), "Continue disabled with no save");
 check(await page.evaluate(() => __hh.state.menu === "title"), "simulation paused on title");
-for (const [action, screen] of [["settings", "#settingsScreen"], ["controls", "#controlsScreen"], ["credits", "#creditsScreen"]]) {
+for (const [action, screen] of [["settings", "#settingsScreen"], ["controls", "#controlsScreen"], ["credits", "#creditsScreen"], ["about", "#aboutScreen"]]) {
   await page.click(`#titleScreen [data-action="${action}"]`);
   check(await visible(screen), `title > ${action} opens`);
   await page.click(`${screen} [data-action="back"]`);
