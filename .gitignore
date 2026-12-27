@@ -1,0 +1,5 @@
+﻿# Private Chase reference photography - never publish
+assets/models/reference/*
+!assets/models/reference/README.md
+*.private.*
+private/

@@ -1,4 +1,4 @@
-name: Deploy static content to Pages
+﻿name: Deploy static content to Pages
 
 on:
   push:
@@ -25,10 +25,17 @@ jobs:
         uses: actions/checkout@v4
       - name: Setup Pages
         uses: actions/configure-pages@v5
+      - name: Build public site (exclude private references and source files)
+        run: |
+          mkdir _site
+          rsync -a ./ _site/ --exclude '.git' --exclude '.github' --exclude '_site' \
+            --exclude 'assets/models/reference/' --exclude 'assets/models/source/' \
+            --exclude '*.jpeg' --exclude '*.jpg' --exclude '*.PNG' --exclude 'private/'
+          if find _site -iname 'IMG_*' | grep -q .; then echo 'Private image leaked'; exit 1; fi
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: "."
+          path: "_site"
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
