@@ -61,7 +61,9 @@ check(await page.evaluate(() => __hh.current()) === "costume", "route starts at 
 
 // Movement: hold W and confirm Chase actually moves.
 const before = await page.evaluate(() => __hh.chasePos());
-await page.keyboard.down("w"); await page.waitForTimeout(1500); await page.keyboard.up("w");
+await page.keyboard.down("w");
+await page.waitForFunction(b => { const p = __hh.chasePos(); return Math.hypot(p[0] - b[0], p[2] - b[2]) > 0.3; }, before, { timeout: 10000 }).catch(() => {});
+await page.keyboard.up("w");
 const after = await page.evaluate(() => __hh.chasePos());
 check(Math.hypot(after[0] - before[0], after[2] - before[2]) > 0.3, "W key moves Chase");
 
