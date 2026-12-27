@@ -33,7 +33,7 @@ scene.fog = new THREE.FogExp2(0x1b2538, 0.0068);
 // Scene Global Lighting Setup
 // Low/Medium drop most point lights for performance, so they get stronger
 // ambient moonlight to keep the night readable.
-const ambientLight = new THREE.AmbientLight(0xa8b9ec, gfx.lampLights ? 2.4 : 3.4);
+const ambientLight = new THREE.AmbientLight(0xa8b9ec, gfx.lampLights ? 3.0 : 4.2);
 const hemiLight = new THREE.HemisphereLight(0xa9c4ff, 0x4a6648, gfx.lampLights ? 1.8 : 2.4);
 scene.add(ambientLight, hemiLight);
 
@@ -286,7 +286,7 @@ const BASE_EXPOSURE = 1.6;
 // Player settings (persisted separately from saves).
 const SETTINGS_KEY = "hh.settings";
 const settings = Object.assign(
-  { master: 80, music: 60, sfx: 85, brightness: 120, camSensitivity: 100, invertY: false, reduceFlashes: false, showTouch: matchMedia("(pointer: coarse)").matches },
+  { master: 80, music: 60, sfx: 85, brightness: 130, camSensitivity: 100, invertY: false, reduceFlashes: false, showTouch: matchMedia("(pointer: coarse)").matches },
   (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch { return {}; } })()
 );
 function persistSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* ignore */ } }
@@ -2621,7 +2621,16 @@ bindRange("volMaster", "master", applyAudioSettings);
 bindRange("volMusic", "music", applyAudioSettings);
 bindRange("volSfx", "sfx", () => { applyAudioSettings(); soundPickup(); });
 bindRange("camSensitivity", "camSensitivity");
-function applyBrightness() { renderer.toneMappingExposure = BASE_EXPOSURE * (settings.brightness / 100); }
+// Brightness scales the global night lighting. (Tone-mapping exposure is not
+// applied when rendering through the EffectComposer, so scale lights instead.)
+const baseLightLevels = { ambient: ambientLight.intensity, hemi: hemiLight.intensity, moon: moonLight.intensity };
+function applyBrightness() {
+  const k = settings.brightness / 100;
+  ambientLight.intensity = baseLightLevels.ambient * k;
+  hemiLight.intensity = baseLightLevels.hemi * k;
+  moonLight.intensity = baseLightLevels.moon * Math.sqrt(k);
+  renderer.toneMappingExposure = BASE_EXPOSURE;
+}
 bindRange("brightness", "brightness", applyBrightness);
 applyBrightness();
 function bindCheck(id, key, apply) {
