@@ -1064,39 +1064,34 @@ function applyMovement(dt) {
     const targetX = car.group.position.x + Math.sin(car.angle) * moveStep;
     const targetZ = car.group.position.z + Math.cos(car.angle) * moveStep;
 
+    // Front and rear collision samples follow the car's heading, so the nose and tail
+    // collide instead of a single square box. A move is blocked only if it pushes a
+    // sample deeper into a solid, so a car touching a post can always back away.
     let collideX = false;
     let collideZ = false;
-    const r = 1.2; // Car half-extent used against other solids
-
-    for (const solid of world.solids) {
-      if (solid.minX === undefined || solid.minZ === undefined) continue;
-      if (solid.car === car) continue; // never collide with itself
-
-      if (targetX + r >= solid.minX && targetX - r <= solid.maxX &&
-          car.group.position.z + r >= solid.minZ && car.group.position.z - r <= solid.maxZ) {
-        collideX = true;
-      }
-      if (car.group.position.x + r >= solid.minX && car.group.position.x - r <= solid.maxX &&
-          targetZ + r >= solid.minZ && targetZ - r <= solid.maxZ) {
-        collideZ = true;
+    const r = 1.05;
+    const fx = Math.sin(car.angle), fz = Math.cos(car.angle);
+    const dX = targetX - car.group.position.x, dZ = targetZ - car.group.position.z;
+    for (const off of [1.25, 0, -1.25]) {
+      const px = car.group.position.x + fx * off, pz = car.group.position.z + fz * off;
+      for (const solid of world.solids) {
+        if (solid.minX === undefined || solid.minZ === undefined) continue;
+        if (solid.car === car) continue; // never collide with itself
+        if ((solid.maxY ?? 99) < 0.25) continue;
+        const cx = (solid.minX + solid.maxX) / 2, cz = (solid.minZ + solid.maxZ) / 2;
+        if (dX && px + dX + r >= solid.minX && px + dX - r <= solid.maxX && pz + r >= solid.minZ && pz - r <= solid.maxZ && Math.sign(dX) === Math.sign(cx - px)) collideX = true;
+        if (dZ && px + r >= solid.minX && px - r <= solid.maxX && pz + dZ + r >= solid.minZ && pz + dZ - r <= solid.maxZ && Math.sign(dZ) === Math.sign(cz - pz)) collideZ = true;
       }
     }
-
     if ((collideX || collideZ) && Math.abs(car.speed) > 1.5 && clock.elapsedTime - (car.lastImpact || 0) > 0.4) {
       car.lastImpact = clock.elapsedTime;
       audio.impact(Math.abs(car.speed) / maxSpeed);
     }
     audio.setEngine(true, car.speed, maxSpeed, Math.abs(accelInput));
-    if (!collideX) {
-      car.group.position.x = THREE.MathUtils.clamp(targetX, -48, 48);
-    } else {
-      car.speed *= -0.25;
-    }
-    if (!collideZ) {
-      car.group.position.z = THREE.MathUtils.clamp(targetZ, -48, 48);
-    } else {
-      car.speed *= -0.25;
-    }
+    if (!collideX) car.group.position.x = THREE.MathUtils.clamp(targetX, -48, 48);
+    if (!collideZ) car.group.position.z = THREE.MathUtils.clamp(targetZ, -48, 48);
+    if (collideX && collideZ) car.speed *= -0.3;          // head-on: bounce back
+    else if (collideX || collideZ) car.speed *= 0.85;   // glancing: slide along it
 
     world.updateCarSolid(car);
 
@@ -1503,12 +1498,24 @@ function updateNoFaceAI(dt) {
     noFace.group.position.y = Math.abs(Math.sin(clock.elapsedTime * 6.5)) * 0.08;
   }
 
+  // A moving car protects Chase; ramming No-Face at speed stuns him.
+  const carSpeed = state.driving && state.activeCar ? Math.abs(state.activeCar.speed) : 0;
+  if (carSpeed > 5 && distance < 2.4 && !state.ended) {
+    state.noFaceStunTimer = 2.5;
+    state.activeCar.speed *= 0.45;
+    noFace.group.position.addScaledVector(new THREE.Vector3(-toPlayer.x, 0, -toPlayer.z).normalize(), 3);
+    audio.impact(0.8); soundHit();
+    showToast("Rammed No-Face!");
+    return;
+  }
   // Hit registry
-  if (distance < 1.65 && clock.elapsedTime - state.lastDamageTime > 0.9 && !state.ended) {
+  if (distance < 1.65 && carSpeed < 2 && clock.elapsedTime - state.lastDamageTime > 1.6 && !state.ended) {
     state.lastDamageTime = clock.elapsedTime;
     // Panic (max fear) makes hits hurt more instead of ending the run outright.
     const panicked = state.fear >= 100;
-    state.health = Math.max(0, state.health - (panicked ? 20 : 13));
+    state.health = Math.max(0, state.health - (panicked ? 17 : 12));
+    // Knock No-Face back after a swipe so one contact cannot chain into a death.
+    noFace.group.position.addScaledVector(new THREE.Vector3(-toPlayer.x, 0, -toPlayer.z).normalize(), 2.6);
     const fearGain = state.costumeIndex !== 0 ? 8 : 14;
     state.fear = Math.min(100, state.fear + fearGain);
     state.screamerTimer = 0.85; // Screamer glitch overlay!
@@ -2438,11 +2445,14 @@ if (new URLSearchParams(location.search).has("dev")) {
     cars: () => world.cars.map(c => ({ type: c.type || "parked", x: c.group.position.x, z: c.group.position.z, speed: c.speed })),
     placeNearCar: () => { const c = world.cars.find(c => c.type !== "traffic"); if (!c) return false; chase.group.position.set(c.group.position.x + 1.2, 0, c.group.position.z); return true; },
     blockedAt: (x, z, r = 0.5) => pointBlocked(x, z, r),
+    startAudioCapture: () => { const b = audio.getBuses(); if (!b.master) return false; const ac = b.master.context; const dest = ac.createMediaStreamDestination(); b.master.connect(dest); const rec = new MediaRecorder(dest.stream, { mimeType: "audio/webm" }); const chunks = []; rec.ondataavailable = e => chunks.push(e.data); rec.start(1000); window.__hhRec = { rec, chunks, dest, b }; return true; },
+    stopAudioCapture: () => new Promise(res => { const r = window.__hhRec; if (!r) return res(null); r.rec.onstop = async () => { r.b.master.disconnect(r.dest); const buf = await new Blob(r.chunks, { type: "audio/webm" }).arrayBuffer(); let s = ""; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); res(btoa(s)); }; r.rec.stop(); }),
+    drive: () => { const c = state.activeCar; return c ? { x: c.group.position.x, z: c.group.position.z, angle: c.angle, speed: c.speed } : null; },
     zoneTargets: () => world.zones.map(z => ({ type: z.type, x: z.ring.position.x, z: z.ring.position.z, r: z.radius })),
     audioFx: () => ["candy","bombThrow","bombBurst","stun","uiClick","victory","brake","carDoor","purchase","setMenuDuck"].filter(k => typeof audio[k] === "function").length,
     activeSpeed: () => state.activeCar ? state.activeCar.speed : null,
     noFacePos: () => noFace ? [noFace.group.position.x, noFace.group.position.z] : null,
-    solids: () => world.solids.filter(s => s.minX !== undefined).map(s => [s.minX, s.maxX, s.minZ, s.maxZ]),
+    solids: () => world.solids.filter(s => s.minX !== undefined && !(state.activeCar && s.car === state.activeCar)).map(s => [s.minX, s.maxX, s.minZ, s.maxZ]),
     target: () => { const z = currentMissionZone(); return z ? { type: z.type, x: z.ring.position.x, z: z.ring.position.z, r: z.radius } : null; },
     renderInfo: () => { let lights = 0, meshes = 0, transparent = 0; scene.traverse(o => { if (o.isLight) lights++; if (o.isMesh) { meshes++; if (o.material?.transparent) transparent++; } }); return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geoms: renderer.info.memory.geometries, tex: renderer.info.memory.textures, programs: renderer.info.programs?.length, lights, meshes, transparent }; }
   };
