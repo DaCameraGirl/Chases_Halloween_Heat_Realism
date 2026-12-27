@@ -29,7 +29,8 @@ page.on("pageerror", e => errors.push(String(e)));
 page.on("console", m => { if (m.type() === "error" && !/favicon/.test(m.text())) errors.push(m.text()); });
 
 await page.goto(`http://localhost:${port}/index.html?dev&quality=low`);
-await page.waitForFunction(() => window.__hh, null, { timeout: 60000 });
+try { await page.waitForFunction(() => window.__hh, null, { timeout: 60000 }); }
+catch (e) { console.log("BOOT FAILED. Page errors:\n" + errors.join("\n")); await browser.close(); server.close(); process.exit(1); }
 await page.waitForTimeout(1500);
 
 check(await page.$eval("#modelState", e => e.textContent) === "Chase", "Chase GLB loads (not fallback rig)");
