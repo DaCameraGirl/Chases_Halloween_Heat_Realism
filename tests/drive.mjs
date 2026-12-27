@@ -13,9 +13,10 @@ await mkdir(outDir + "/frames", { recursive: true });
 
 let target;
 for (let i = 0; i < 60 && !target; i++) {
-  try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === "page"); } catch { /* retry */ }
+  try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find(t => t.type === "page" && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/index\.html(?:\?|$)/.test(t.url)); } catch { /* retry */ }
   if (!target) await sleep(500);
 }
+if (!target) throw new Error("Local game page not found on the isolated CDP browser");
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise(r => (ws.onopen = r));
 let id = 0; const pending = {}; const frames = [];
