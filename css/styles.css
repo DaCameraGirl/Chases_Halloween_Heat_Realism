@@ -433,9 +433,8 @@ code {
 
 #gpsMinimap {
   position: fixed;
-  bottom: 24px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 244px;
+  left: 24px;
   width: 160px;
   height: 160px;
   border-radius: 16px;

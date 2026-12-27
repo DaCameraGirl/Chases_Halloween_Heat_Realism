@@ -531,7 +531,7 @@ function refreshHUD() {
     if (state.missionComplete) {
       hud.objectiveHint.textContent = "Chase made all five stops. Press R to run it again.";
     } else if (state.missionFailed) {
-      hud.objectiveHint.textContent = "You failed the block errand. Press R to reset Chase and retake the block.";
+      hud.objectiveHint.textContent = "No-Face caught up with Chase. Press R to restart the route from the safehouse.";
     } else if (state.mission === "costume") {
       hud.objectiveHint.textContent = "Sneak to Costume Crypt and put on your Halloween fit to start the route.";
     } else if (state.mission === "garage") {
@@ -548,7 +548,7 @@ function refreshHUD() {
   if (hud.markerState) hud.markerState.textContent = zone?.label ?? "Route Cleared";
   if (hud.viewState) hud.viewState.textContent = state.reviewMode ? "Character Review" : "Third Person";
   if (hud.timerState) hud.timerState.textContent = `${Math.max(0, Math.ceil(state.timeLeft))}s`;
-  if (hud.progressState) hud.progressState.textContent = `${missionProgress()} / 5`;
+  if (hud.progressState) hud.progressState.textContent = `${state.missionComplete ? 5 : missionProgress()} / 5`;
   if (hud.missionState) hud.missionState.textContent = state.missionComplete ? "Won" : state.missionFailed ? "Failed" : "Live";
   
   if (hud.healthBar) hud.healthBar.style.width = `${state.health}%`;
@@ -580,6 +580,8 @@ function refreshHUD() {
 }
 
 function resetGame() {
+  state.toastTimer = 0;
+  hideToast();
   state.ended = false;
   state.win = false;
   state.health = 100;
@@ -1468,7 +1470,10 @@ function updateCamera(dt) {
 
 function tick() {
   requestAnimationFrame(tick);
-  const dt = Math.min(clock.getDelta(), 0.033);
+  // Real elapsed time drives timers so low-FPS devices don't run the clock in
+  // slow motion; simulation steps stay clamped for stable movement/collision.
+  const realDt = Math.min(clock.getDelta(), 0.25);
+  const dt = Math.min(realDt, 0.033);
   chase.updateAnimation?.(dt, { speed: state.driving ? 0 : (chase.currentSpeed || 0), driving: !!state.driving });
 
   // Cauldron smoke particle spawning
@@ -1494,7 +1499,7 @@ function tick() {
 
   // Core clocks
   if (state.toastTimer > 0) {
-    state.toastTimer -= dt;
+    state.toastTimer -= realDt;
     if (state.toastTimer <= 0) hideToast();
   }
 
@@ -1505,7 +1510,7 @@ function tick() {
     }
   }
 
-  updateMissionTimer(dt);
+  updateMissionTimer(realDt);
   applyMovement(dt);
   updateNoFaceAI(dt);
   updateEnvironmentAndFear(dt);
