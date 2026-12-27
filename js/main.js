@@ -65,10 +65,11 @@ scene.traverse(node => {
 const renderPass = new RenderPass(scene, camera);
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
-  1.15,
-  0.42,
-  0.22
+  0.38,
+  0.35,
+  0.78
 );
+if (new URLSearchParams(location.search).has("dev")) document.body.classList.add("dev-mode");
 
 const HorrorGlitchShader = {
   uniforms: {
@@ -1016,7 +1017,9 @@ function applyMovement(dt) {
       }
 
       chase.group.rotation.y = Math.atan2(move.x, move.z);
-      chase.group.position.y = Math.abs(Math.sin(clock.elapsedTime * (sprinting ? 12 : 8.5))) * 0.12;
+      // Skeletal locomotion clips handle the stride; keep feet on the ground.
+      chase.group.position.y = chase.hasAnimations ? 0 : Math.abs(Math.sin(clock.elapsedTime * (sprinting ? 12 : 8.5))) * 0.12;
+      chase.currentSpeed = (collideX && collideZ) ? 0 : speed;
 
       if (Math.random() < (sprinting ? 0.45 : 0.22)) {
         spawnFootstepParticle(chase.group.position, sprinting);
@@ -1029,6 +1032,7 @@ function applyMovement(dt) {
       }
     } else {
       chase.group.position.y = 0;
+      chase.currentSpeed = 0;
       if (input.turn !== 0) {
         chase.group.rotation.y += input.turn * dt * 1.9;
       }
@@ -1465,6 +1469,7 @@ function updateCamera(dt) {
 function tick() {
   requestAnimationFrame(tick);
   const dt = Math.min(clock.getDelta(), 0.033);
+  chase.updateAnimation?.(dt, { speed: state.driving ? 0 : (chase.currentSpeed || 0), driving: !!state.driving });
 
   // Cauldron smoke particle spawning
   if (world.cauldronPos && Math.random() < 0.28) {
@@ -1777,6 +1782,7 @@ window.addEventListener("keydown", (event) => {
   if (code === "KeyE" || key === "e") {
     event.preventDefault();
     if (input.forward === 0 && input.strafe === 0) {
+      chase.playOneShot?.("Grip");
       triggerInteraction();
     }
   }
@@ -1788,6 +1794,7 @@ window.addEventListener("keydown", (event) => {
   }
   if (code === "Space" || key === " ") {
     event.preventDefault();
+    chase.playOneShot?.("Point");
     triggerActiveWeapon();
   }
   if (code === "KeyF" || key === "f") {
