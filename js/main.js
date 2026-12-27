@@ -11,7 +11,13 @@ const canvas = document.getElementById("scene");
 const graphicsPresetName = getGraphicsPresetName();
 const gfx = GRAPHICS_PRESETS[graphicsPresetName];
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: gfx.antialias, powerPreference: "high-performance" });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, gfx.pixelRatio));
+function readRenderScale() {
+  try { const v = parseFloat(localStorage.getItem("hh.renderScale")); if (v >= 0.5 && v <= 1) return v; } catch { /* ignore */ }
+  return gfx.renderScale;
+}
+let renderScale = readRenderScale();
+const basePixelRatio = () => Math.min(window.devicePixelRatio, gfx.pixelRatio) * renderScale;
+renderer.setPixelRatio(basePixelRatio());
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -68,6 +74,24 @@ scene.traverse(node => {
 // Point-light cube shadows re-render the scene 6x per lamp per frame; the moon
 // provides the scene's shadows instead.
 for (const lamp of world.lamps) lamp.light.castShadow = false;
+
+// Light budget. Forward rendering evaluates every light per pixel on every lit
+// surface, so integrated GPUs need few lights. Emissive materials, light-pool
+// decals and bloom keep the look; removed lights stay referenced by gameplay
+// code (intensity changes on detached lights are harmless).
+{
+  const keep = new Set([warmFill, coolStreetFill, moonLight]);
+  const candidates = [];
+  scene.traverse(o => {
+    if ((o.isPointLight || o.isSpotLight) && !keep.has(o) && !world.lamps.some(l => l.light === o)) candidates.push(o);
+  });
+  // Lights that are switched off (e.g. car underglow until bought) still cost.
+  candidates.sort((x, y) => (y.intensity * (y.distance || 50)) - (x.intensity * (x.distance || 50)));
+  const budget = gfx.extraLights ?? Infinity;
+  candidates.forEach((light, i) => {
+    if (i >= budget) light.parent?.remove(light);
+  });
+}
 
 // On integrated GPUs every point light is evaluated per pixel on every lit
 // surface. Low/Medium replace lamp point lights with additive light-pool
@@ -936,6 +960,9 @@ function updatePhysics(dt) {
 
     if (p.life <= 0) {
       scene.remove(p.mesh);
+      // Free GPU buffers; particles are short-lived and spawn every frame.
+      p.mesh.geometry?.dispose();
+      p.mesh.material?.dispose();
       activeParticles.splice(i, 1);
     }
   }
@@ -1021,6 +1048,11 @@ function applyMovement(dt) {
     move.addScaledVector(basisRight, input.strafe);
 
     const moving = move.lengthSq() > 0.0001;
+    if (moving && chase.seated) { chase.seated = false; chase.stopOneShot?.(); }
+    if (!moving && chase.seated) {
+      state.stamina = Math.min(100, state.stamina + dt * 10);
+      state.fear = Math.max(0, state.fear - dt * 2.5);
+    }
     if (moving) {
       move.normalize();
       const sprinting = input.sprint && state.stamina > 5;
@@ -1075,6 +1107,9 @@ function applyMovement(dt) {
       chase.currentSpeed = 0;
       if (input.turn !== 0) {
         chase.group.rotation.y += input.turn * dt * 1.9;
+        chase.turning = input.turn > 0 ? "TurnLeft" : "TurnRight";
+      } else {
+        chase.turning = null;
       }
       state.stamina = Math.min(100, state.stamina + dt * (state.upgrades.sprintBoost ? 18 : 14));
     }
@@ -1479,6 +1514,33 @@ function updateTargetArrow() {
   targetArrow.position.y = Math.sin(clock.elapsedTime * 3) * 0.08;
 }
 
+// Segment vs. world solid AABBs (XZ slabs, height-limited). Returns the
+// fraction along focus->target of the first obstruction, or 1 if clear.
+function cameraObstructionT(from, to) {
+  const pad = 0.3;
+  let best = 1;
+  const dx = to.x - from.x, dz = to.z - from.z;
+  for (const s of world.solids) {
+    if (s.minX === undefined) continue;
+    const top = s.maxY ?? 6;
+    const minX = s.minX - pad, maxX = s.maxX + pad, minZ = s.minZ - pad, maxZ = s.maxZ + pad;
+    if (from.x > minX && from.x < maxX && from.z > minZ && from.z < maxZ) continue; // focus inside (e.g. indoors)
+    let t0 = 0, t1 = 1;
+    for (const [o, d, lo, hi] of [[from.x, dx, minX, maxX], [from.z, dz, minZ, maxZ]]) {
+      if (Math.abs(d) < 1e-6) { if (o < lo || o > hi) { t0 = 2; break; } continue; }
+      let ta = (lo - o) / d, tb = (hi - o) / d;
+      if (ta > tb) [ta, tb] = [tb, ta];
+      t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+      if (t0 > t1) { t0 = 2; break; }
+    }
+    if (t0 < best) {
+      const yAt = from.y + (to.y - from.y) * t0;
+      if (yAt < top) best = t0;
+    }
+  }
+  return best;
+}
+
 function updateCamera(dt) {
   const focus = chase.group.position.clone().add(
     state.reviewMode ? new THREE.Vector3(0, 1.98, 0) : new THREE.Vector3(0, 1.8, 0)
@@ -1501,7 +1563,18 @@ function updateCamera(dt) {
   );
 
   const ideal = focus.clone().add(offset).add(shakeVec);
+  // Camera collision: pull in along the focus->camera ray before solids
+  // (buildings, lamp posts, walls) and keep above the ground.
+  const hitT = cameraObstructionT(focus, ideal);
+  if (hitT < 1) {
+    ideal.lerpVectors(focus, ideal, Math.max(0.12, hitT - 0.04));
+    // Snap inward immediately so the lens never travels through geometry;
+    // ease back out when the obstruction clears.
+    if (camera.position.distanceToSquared(focus) > ideal.distanceToSquared(focus)) camera.position.copy(ideal);
+  }
+  ideal.y = Math.max(ideal.y, 0.45);
   camera.position.lerp(ideal, 1 - Math.exp(-5.5 * dt));
+  camera.position.y = Math.max(camera.position.y, 0.4);
   lookTarget.copy(focus);
   camera.lookAt(lookTarget);
 }
@@ -1512,7 +1585,7 @@ function tick() {
   // slow motion; simulation steps stay clamped for stable movement/collision.
   const realDt = Math.min(clock.getDelta(), 0.25);
   const dt = Math.min(realDt, 0.033);
-  chase.updateAnimation?.(dt, { speed: state.driving ? 0 : (chase.currentSpeed || 0), driving: !!state.driving });
+  chase.updateAnimation?.(dt, { speed: state.driving ? 0 : (chase.currentSpeed || 0), driving: !!state.driving, turning: chase.turning });
 
   // Cauldron smoke particle spawning
   if (world.cauldronPos && Math.random() < 0.28) {
@@ -1837,8 +1910,24 @@ window.addEventListener("keydown", (event) => {
   }
   if (code === "Space" || key === " ") {
     event.preventDefault();
+    if (!state.driving && !state.ended) {
+      chase.seated = false;
+      chase.playOneShot?.("Jump");
+    }
+  }
+  if (code === "KeyG" || key === "g") {
+    event.preventDefault();
     chase.playOneShot?.("Point");
     triggerActiveWeapon();
+  }
+  if ((code === "KeyX" || key === "x") && !state.driving && !state.ended) {
+    // Sit and rest: recovers stamina and fear slowly until Chase moves again.
+    chase.seated = !chase.seated;
+    if (chase.seated) chase.playOneShot?.("Sit"); else chase.stopOneShot?.();
+  }
+  if ((code === "KeyT" || key === "t") && !state.driving && !state.ended) {
+    chase.seated = false;
+    chase.playOneShot?.("Wave");
   }
   if (code === "KeyF" || key === "f") {
     state.reviewMode = !state.reviewMode;
@@ -2241,7 +2330,8 @@ if (new URLSearchParams(location.search).has("dev")) {
       chase.group.position.set(z.ring.position.x, 0, z.ring.position.z + 0.3);
       return true;
     },
-    current: () => currentMissionZone()?.type ?? null
+    current: () => currentMissionZone()?.type ?? null,
+    renderInfo: () => { let lights = 0, meshes = 0, transparent = 0; scene.traverse(o => { if (o.isLight) lights++; if (o.isMesh) { meshes++; if (o.material?.transparent) transparent++; } }); return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geoms: renderer.info.memory.geometries, tex: renderer.info.memory.textures, programs: renderer.info.programs?.length, lights, meshes, transparent }; }
   };
 }
 
@@ -2254,5 +2344,22 @@ if (graphicsSelect) {
     const url = new URL(location.href);
     url.searchParams.delete("quality");
     location.replace(url.toString());
+  });
+}
+
+// Resolution scale slider (applies live, persists).
+const renderScaleInput = document.getElementById("renderScale");
+const renderScaleLabel = document.getElementById("renderScaleValue");
+if (renderScaleInput) {
+  renderScaleInput.value = String(Math.round(renderScale * 100));
+  if (renderScaleLabel) renderScaleLabel.textContent = renderScaleInput.value + "%";
+  renderScaleInput.addEventListener("input", () => {
+    renderScale = Number(renderScaleInput.value) / 100;
+    try { localStorage.setItem("hh.renderScale", String(renderScale)); } catch { /* ignore */ }
+    if (renderScaleLabel) renderScaleLabel.textContent = renderScaleInput.value + "%";
+    renderer.setPixelRatio(basePixelRatio());
+    composer.setPixelRatio(basePixelRatio());
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    composer.setSize(window.innerWidth, window.innerHeight);
   });
 }
