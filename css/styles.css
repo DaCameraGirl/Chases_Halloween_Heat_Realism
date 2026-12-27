@@ -44,6 +44,9 @@ html, body {
   pointer-events: none;
 }
 
+.dev-only { display: none !important; }
+body.dev-mode .dev-only { display: block !important; }
+
 .panel {
   background: rgba(6, 9, 18, 0.72);
   border: 1px solid rgba(255, 143, 61, 0.16);
@@ -430,8 +433,9 @@ code {
 
 #gpsMinimap {
   position: fixed;
-  top: 24px;
-  left: 24px;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
   width: 160px;
   height: 160px;
   border-radius: 16px;

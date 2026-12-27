@@ -1,4 +1,4 @@
-import * as THREE from "three";
+﻿import * as THREE from "three";
 import { GLTFLoader } from "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js";
 
 const MODEL_ASSET_PATH = "./assets/models/chase.glb";
@@ -633,15 +633,26 @@ export async function createChaseCharacter(scene) {
 
   try {
     const gltf = await loader.loadAsync(MODEL_ASSET_PATH);
-    const root = gltf.scene;
-    normalizeLoadedCharacter(root, modelConfig);
-    setMaterialsPhysical(root, modelConfig.material);
+    const model = gltf.scene;
+    // Normalize the model inside a container so gameplay transforms on the
+    // container never overwrite the model's scale, facing or ground offset.
+    const { position: _ignored, ...innerConfig } = modelConfig;
+    normalizeLoadedCharacter(model, { ...innerConfig, position: [0, 0, 0] });
+    setMaterialsPhysical(model, modelConfig.material);
+    model.traverse((o) => { if (o.isSkinnedMesh) o.frustumCulled = false; });
+    const root = new THREE.Group();
+    root.name = "ChaseRoot";
+    root.add(model);
+    root.position.fromArray(modelConfig.position ?? [0, 0, 20]);
     scene.add(root);
+    const anim = createAnimationController(model, gltf.animations, modelConfig);
     return {
       group: root,
+      model,
       isFallback: false,
       modelLabel: modelConfig.displayName,
-      assetPath: MODEL_ASSET_PATH
+      assetPath: MODEL_ASSET_PATH,
+      ...anim
     };
   } catch {
     const fallback = createFallbackChase();
@@ -740,4 +751,85 @@ export function createNoFaceCharacter(scene) {
   scene.add(group);
 
   return { group, isFallback: true };
+}
+
+// Real-world locomotion speeds for the handoff clips (metres per second).
+const CLIP_SPEED = { Walk: 1.4, Run: 3.5 };
+const LOOP_CLIPS = new Set(["Idle", "Walk", "Run", "Talk", "LookAround"]);
+
+function createAnimationController(model, clips, config) {
+  if (!clips?.length) {
+    return { updateAnimation() {}, playOneShot() { return false; }, hasAnimations: false };
+  }
+  const mixer = new THREE.AnimationMixer(model);
+  const actions = {};
+  for (const clip of clips) {
+    const action = mixer.clipAction(clip);
+    if (!LOOP_CLIPS.has(clip.name)) {
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = clip.name === "Sit";
+    }
+    actions[clip.name] = action;
+  }
+  // World units per real metre (game height / real height of 1.8 m).
+  const unitsPerMetre = (config.targetHeight ?? 3.1) / (config.realHeightMetres ?? 1.8);
+  let current = null;
+  let oneShot = null;
+  let blinkTimer = 2 + Math.random() * 3;
+
+  function fadeTo(name, duration = 0.22) {
+    const next = actions[name];
+    if (!next || current === next) return next;
+    next.reset().setEffectiveWeight(1).fadeIn(duration).play();
+    if (current) current.fadeOut(duration);
+    current = next;
+    return next;
+  }
+
+  mixer.addEventListener("finished", (e) => {
+    if (oneShot && e.action === oneShot && oneShot.getClip().name !== "Sit") {
+      oneShot.fadeOut(0.2);
+      oneShot = null;
+    }
+  });
+
+  if (actions.Idle) fadeTo("Idle", 0);
+
+  return {
+    hasAnimations: true,
+    mixer,
+    actions,
+    /** speed: ground speed in world units per second. */
+    updateAnimation(dt, { speed = 0, driving = false } = {}) {
+      if (!oneShot) {
+        if (driving || speed < 0.05) {
+          fadeTo("Idle");
+          if (current) current.timeScale = 1;
+        } else {
+          const metres = speed / unitsPerMetre;
+          const clip = metres < 2.3 || !actions.Run ? "Walk" : "Run";
+          const action = fadeTo(clip);
+          // Match cadence to ground speed so feet don't slide.
+          if (action) action.timeScale = THREE.MathUtils.clamp(metres / CLIP_SPEED[clip], 0.6, 1.8);
+        }
+      }
+      blinkTimer -= dt;
+      if (blinkTimer <= 0 && actions.Blink) {
+        actions.Blink.reset().play();
+        blinkTimer = 2.5 + Math.random() * 4;
+      }
+      mixer.update(dt);
+    },
+    playOneShot(name) {
+      const action = actions[name];
+      if (!action) return false;
+      if (oneShot && oneShot !== action) oneShot.fadeOut(0.15);
+      action.reset().setEffectiveWeight(1).fadeIn(0.15).play();
+      oneShot = action;
+      return true;
+    },
+    stopOneShot() {
+      if (oneShot) { oneShot.fadeOut(0.2); oneShot = null; }
+    }
+  };
 }
