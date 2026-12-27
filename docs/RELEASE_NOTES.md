@@ -28,6 +28,11 @@
   - Breaking line of sight at more than 22 m makes him lose the trail for up to 14 s.
 - His lightning ambush only lands at a tree 18 to 40 m away.
 - Restart resets his path and trail state, along with the camera.
+### Driving
+- Cars now slide using three heading-aligned circles with push-out, so posts and corners deflect them instead of wedging them.
+- Car-only barriers at shop doorways stop vehicles driving into interiors; Chase still walks in.
+- A trash can that made a dead end beside the Hex Market was moved.
+- The drive test replans every 2.5 s and counts parking at an indoor objective's entrance (9 m) as arrival. It reached 7/7 destinations in 6 to 10 s each.
 ### HUD
 - Compact objective card, vitals (HP, stamina, fear), pursuit status chip and inventory chips.
 - Details and stats moved to Tab.

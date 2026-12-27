@@ -41,7 +41,7 @@ function resolve(pos, r, index, ignore, bounds) {
     let moved = false;
     for (const s of index.query(pos.x, pos.z, r + 0.5, tmp)) {
       if (s === ignore || (ignore && s.car && s.car === ignore.car)) continue;
-      if (s.walkable) continue;
+      if (s.walkable || s.carOnly) continue; // carOnly: doorway barriers that stop vehicles, not people
       const cx = Math.max(s.minX, Math.min(pos.x, s.maxX));
       const cz = Math.max(s.minZ, Math.min(pos.z, s.maxZ));
       let dx = pos.x - cx, dz = pos.z - cz; const d2 = dx * dx + dz * dz;
@@ -88,7 +88,7 @@ export function segmentHit(ax, ay, az, bx, by, bz, index, pad = 0.25) {
   const cand = index.query((minX + maxX) / 2, (minZ + maxZ) / 2, Math.max(maxX - minX, maxZ - minZ) / 2 + 1, []);
   const dx = bx - ax, dz = bz - az, dy = by - ay;
   for (const s of cand) {
-    if (s.noCamera) continue;
+    if (s.noCamera || s.carOnly) continue;
     const x0 = s.minX - pad, x1 = s.maxX + pad, z0 = s.minZ - pad, z1 = s.maxZ + pad;
     let t0 = 0, t1 = 1;
     for (const [p, d, lo, hi] of [[ax, dx, x0, x1], [az, dz, z0, z1]]) {
@@ -109,7 +109,7 @@ export class NavGrid {
     this.cell = cell; this.min = -bounds; this.n = Math.round((bounds * 2) / cell) + 1;
     const n = this.n; this.blocked = new Uint8Array(n * n);
     for (const s of solids) {
-      if (s.minX === undefined || s.car || s.walkable) continue;
+      if (s.minX === undefined || s.car || s.walkable || s.carOnly) continue;
       const pad = agentRadius;
       for (let gx = Math.ceil((s.minX - pad - this.min) / cell); gx <= Math.floor((s.maxX + pad - this.min) / cell); gx++)
         for (let gz = Math.ceil((s.minZ - pad - this.min) / cell); gz <= Math.floor((s.maxZ + pad - this.min) / cell); gz++)
