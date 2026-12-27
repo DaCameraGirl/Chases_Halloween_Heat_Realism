@@ -33,6 +33,27 @@ await page.waitForFunction(() => window.__hh, null, { timeout: 60000 });
 await page.waitForTimeout(1500);
 
 check(await page.$eval("#modelState", e => e.textContent) === "Chase", "Chase GLB loads (not fallback rig)");
+
+// Title screen
+const visible = sel => page.$eval(sel, el => !el.classList.contains("hidden") && getComputedStyle(el).display !== "none").catch(() => false);
+check(await visible("#titleScreen"), "title screen shown on boot");
+check(await page.$eval("#btnContinue", b => b.disabled), "Continue disabled with no save");
+check(await page.evaluate(() => __hh.state.menu === "title"), "simulation paused on title");
+for (const [action, screen] of [["settings", "#settingsScreen"], ["controls", "#controlsScreen"], ["credits", "#creditsScreen"]]) {
+  await page.click(`#titleScreen [data-action="${action}"]`);
+  check(await visible(screen), `title > ${action} opens`);
+  await page.click(`${screen} [data-action="back"]`);
+  check(await visible("#titleScreen"), `${action} > Back returns to title`);
+}
+// Settings persist
+await page.click('#titleScreen [data-action="settings"]');
+await page.$eval("#volMusic", el => { el.value = "35"; el.dispatchEvent(new Event("input")); });
+check(await page.evaluate(() => JSON.parse(localStorage.getItem("hh.settings")).music === 35), "music volume setting persists");
+await page.click('#settingsScreen [data-action="back"]');
+await page.click('#titleScreen [data-action="new"]');
+await page.waitForTimeout(300);
+check(await page.evaluate(() => __hh.state.menu === null), "New Game starts gameplay");
+check(await visible("#hud"), "HUD visible in gameplay");
 check(await page.evaluate(() => __hh.current()) === "costume", "route starts at Costume Crypt");
 
 // Movement: hold W and confirm Chase actually moves.
@@ -54,6 +75,44 @@ for (const stop of expected) {
 check(await page.evaluate(() => __hh.state.missionComplete), "mission completes at Safehouse");
 check((await page.$eval("#progressState", e => e.textContent)).trim() === "5 / 5", "progress shows 5 / 5");
 
+// Pause menu
+await page.keyboard.press("Escape"); await page.waitForTimeout(200);
+check(await visible("#pauseScreen") && await page.evaluate(() => __hh.state.menu === "pause"), "Esc opens pause menu");
+await page.click('#pauseScreen [data-action="settings"]');
+check(await visible("#settingsScreen"), "pause > settings opens");
+await page.click('#settingsScreen [data-action="back"]');
+check(await visible("#pauseScreen"), "settings > Back returns to pause");
+await page.click('#pauseScreen [data-action="resume"]'); await page.waitForTimeout(200);
+check(await page.evaluate(() => __hh.state.menu === null), "Resume returns to gameplay");
+
+// Save mid-route, reload, Continue restores progress and position.
+await page.click('#pauseScreen [data-action="restart"]').catch(() => {});
+await page.keyboard.press("r"); await page.waitForTimeout(300);
+for (const stop of ["costume", "garage"]) { await page.evaluate(t => __hh.placeAt(t), stop); await page.waitForTimeout(200); await page.keyboard.press("e"); await page.waitForTimeout(300); }
+const savedPos = await page.evaluate(() => __hh.chasePos());
+await page.keyboard.press("Escape"); await page.click('#pauseScreen [data-action="save"]');
+check((await page.$eval("#pauseStatus", e => e.textContent)).includes("saved"), "manual save reports success");
+await page.reload();
+await page.waitForFunction(() => window.__hh && __hh.state.menu === "title", null, { timeout: 60000 });
+check(!(await page.$eval("#btnContinue", b => b.disabled)), "Continue enabled after saving");
+await page.click('#titleScreen [data-action="continue"]'); await page.waitForTimeout(300);
+const loadedPos = await page.evaluate(() => __hh.chasePos());
+check(await page.evaluate(() => __hh.state.mission) === "ward", "Continue restores mission progress");
+check(Math.hypot(loadedPos[0] - savedPos[0], loadedPos[2] - savedPos[2]) < 0.5, "Continue restores player position");
+
+// Corrupt the primary save: Continue must fall back to the backup.
+await page.keyboard.press("Escape"); await page.click('#pauseScreen [data-action="save"]');
+await page.evaluate(() => localStorage.setItem("hh.save.v1", "{corrupt"));
+await page.reload();
+await page.waitForFunction(() => window.__hh && __hh.state.menu === "title", null, { timeout: 60000 });
+check(!(await page.$eval("#btnContinue", b => b.disabled)), "corrupt primary: Continue still available");
+await page.click('#titleScreen [data-action="continue"]'); await page.waitForTimeout(300);
+check(await page.evaluate(() => ["garage", "ward"].includes(__hh.state.mission)), "corrupt primary recovers from backup");
+await page.keyboard.press("Escape"); await page.click('#pauseScreen [data-action="title"]');
+check(await visible("#titleScreen"), "Quit to Title returns to title");
+await page.click('#titleScreen [data-action="new"]'); await page.waitForTimeout(300);
+check(await page.evaluate(() => __hh.state.mission) === "costume", "New Game starts fresh");
+
 // Restart and failure handling.
 await page.keyboard.press("r"); await page.waitForTimeout(400);
 check(await page.evaluate(() => __hh.state.mission === "costume" && !__hh.state.missionComplete), "R restarts the route");
@@ -65,6 +124,9 @@ check(await page.evaluate(() => !__hh.state.missionFailed && __hh.state.timeLeft
 
 // Controls render and respond.
 check(await page.$("#graphicsQuality") !== null, "graphics selector present");
+await page.keyboard.press("Escape"); await page.click('#pauseScreen [data-action="controls"]');
+check(await visible("#controlsScreen"), "pause > controls opens");
+await page.click('#controlsScreen [data-action="back"]'); await page.click('#pauseScreen [data-action="resume"]');
 check(await page.$("#renderScale") !== null, "resolution slider present");
 
 check(errors.length === 0, `no page errors (${errors.slice(0, 3).join(" | ")})`);

@@ -92,15 +92,6 @@
         <li><strong>E:</strong> Interact &middot; <strong>G:</strong> Throw candy bomb</li>
         <li><strong>X:</strong> Sit / rest &middot; <strong>T:</strong> Wave</li>
       </ul>
-      <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:13px;">Graphics
-        <select id="graphicsQuality" style="flex:1;padding:6px;border-radius:8px;background:#111827;color:#fff;border:1px solid #374151;">
-          <option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option>
-        </select>
-      </label>
-      <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:13px;">Resolution
-        <input id="renderScale" type="range" min="50" max="100" step="5" style="flex:1;">
-        <span id="renderScaleValue" style="width:38px;text-align:right;">100%</span>
-      </label>
       <div style="display: flex; gap: 8px;">
         <button id="btnThrow" style="flex: 1; padding: 12px; background: #ff8b2b; color: #fff; border: none; border-radius: 12px; cursor: pointer; font-weight: bold; font-size: 13px; box-shadow: 0 4px 10px rgba(255,139,43,0.3);">💣 Bomb</button>
         <button id="btnInteract" style="flex: 1; padding: 12px; background: #8be8db; color: #111; border: none; border-radius: 12px; cursor: pointer; font-weight: bold; font-size: 13px; box-shadow: 0 4px 10px rgba(139,232,219,0.3);">🔑 Interact</button>
@@ -116,6 +107,104 @@
   <!-- Glassmorphic GPS Minimap -->
   <div id="gpsMinimap">
     <canvas id="minimapCanvas" width="160" height="160"></canvas>
+  </div>
+
+  <!-- Title, pause and settings menus -->
+  <div id="menuRoot" class="menu-root">
+    <section id="titleScreen" class="menu-screen" data-screen="title">
+      <div class="title-art">
+        <span class="eyebrow">Chase's</span>
+        <h1 class="game-title">Halloween Heat</h1>
+        <p class="tagline">One night. One route home. Something without a face is following you.</p>
+      </div>
+      <nav class="menu-list">
+        <button class="menu-btn" data-action="new">New Game</button>
+        <button class="menu-btn" data-action="continue" id="btnContinue">Continue</button>
+        <button class="menu-btn" data-action="settings">Settings</button>
+        <button class="menu-btn" data-action="controls">Controls</button>
+        <button class="menu-btn" data-action="credits">Credits</button>
+        <button class="menu-btn" data-action="quit">Quit</button>
+      </nav>
+      <p class="menu-status" id="menuStatus" role="status"></p>
+    </section>
+
+    <section id="pauseScreen" class="menu-screen hidden" data-screen="pause">
+      <h2 class="menu-heading">Paused</h2>
+      <nav class="menu-list">
+        <button class="menu-btn" data-action="resume">Resume</button>
+        <button class="menu-btn" data-action="save">Save Game</button>
+        <button class="menu-btn" data-action="settings">Settings</button>
+        <button class="menu-btn" data-action="controls">Controls</button>
+        <button class="menu-btn" data-action="restart">Restart Route</button>
+        <button class="menu-btn" data-action="title">Quit to Title</button>
+      </nav>
+      <p class="menu-status" id="pauseStatus" role="status"></p>
+    </section>
+
+    <section id="settingsScreen" class="menu-screen hidden" data-screen="settings">
+      <h2 class="menu-heading">Settings</h2>
+      <div class="settings-grid">
+        <h3>Audio</h3>
+        <label>Master volume <input type="range" id="volMaster" min="0" max="100" step="5"><output id="volMasterOut"></output></label>
+        <label>Music volume <input type="range" id="volMusic" min="0" max="100" step="5"><output id="volMusicOut"></output></label>
+        <label>Effects volume <input type="range" id="volSfx" min="0" max="100" step="5"><output id="volSfxOut"></output></label>
+        <h3>Graphics</h3>
+        <label>Quality preset
+          <select id="graphicsQuality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>
+        </label>
+        <label>Resolution scale <input id="renderScale" type="range" min="50" max="100" step="5"><output id="renderScaleValue">100%</output></label>
+        <h3>Camera and accessibility</h3>
+        <label>Camera sensitivity <input type="range" id="camSensitivity" min="25" max="200" step="5"><output id="camSensitivityOut"></output></label>
+        <label class="check"><input type="checkbox" id="invertY"> Invert vertical look</label>
+        <label class="check"><input type="checkbox" id="reduceFlashes"> Reduce lightning flashes and screen shake</label>
+        <label class="check"><input type="checkbox" id="showTouch"> Show touch controls</label>
+      </div>
+      <p class="menu-note">Changing the quality preset reloads the game. Your progress is saved first.</p>
+      <button class="menu-btn" data-action="back">Back</button>
+    </section>
+
+    <section id="controlsScreen" class="menu-screen hidden" data-screen="controls">
+      <h2 class="menu-heading">Controls</h2>
+      <div class="controls-table">
+        <div><strong>Move</strong><span>W A S D / Left stick / Touch pad</span></div>
+        <div><strong>Look</strong><span>Right-drag mouse / Right stick / Drag right side</span></div>
+        <div><strong>Sprint</strong><span>Shift / RB</span></div>
+        <div><strong>Jump</strong><span>Space / A</span></div>
+        <div><strong>Interact</strong><span>E / X</span></div>
+        <div><strong>Throw candy bomb</strong><span>G / Y</span></div>
+        <div><strong>Sit and rest</strong><span>X key / B</span></div>
+        <div><strong>Wave</strong><span>T / D-pad up</span></div>
+        <div><strong>Enter or exit vehicle</strong><span>F / LB</span></div>
+        <div><strong>Pause</strong><span>Esc or P / Start</span></div>
+      </div>
+      <h3 class="menu-sub">How to survive</h3>
+      <p class="menu-note">Follow the orange arrow through five stops: Costume Crypt, Hearse Garage, Hex Market, Ritual Beacon, then home to the Safehouse before time runs out. No-Face hunts in the dark. Streetlamps calm your fear, candy bombs stun him, and the Safehouse heals you.</p>
+      <button class="menu-btn" data-action="back">Back</button>
+    </section>
+
+    <section id="creditsScreen" class="menu-screen hidden" data-screen="credits">
+      <h2 class="menu-heading">Credits</h2>
+      <div class="credits">
+        <p><strong>Chase's Halloween Heat</strong>, an original game by DaCameraGirl (Angela).</p>
+        <p>Chase character model built by GLB Factory with the family's permission.</p>
+        <p>Rendering: three.js (MIT License).</p>
+        <p>Music and sound effects are generated in real time with the Web Audio API. No third-party audio is used.</p>
+        <p>Development assistance: Perplexity Computer.</p>
+      </div>
+      <button class="menu-btn" data-action="back">Back</button>
+    </section>
+  </div>
+
+  <!-- Touch controls (shown on touch devices or when enabled) -->
+  <div id="touchControls" class="touch-controls hidden" aria-hidden="true">
+    <div id="touchStick" class="touch-stick"><div id="touchKnob" class="touch-knob"></div></div>
+    <div class="touch-buttons">
+      <button data-touch="interact">Use</button>
+      <button data-touch="jump">Jump</button>
+      <button data-touch="bomb">Bomb</button>
+      <button data-touch="sprint">Run</button>
+      <button data-touch="pause">||</button>
+    </div>
   </div>
 
   <div id="flash"></div>
