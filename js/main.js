@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { createWorld } from "./world.js?v=1.1.1";
 import { GRAPHICS_PRESETS, getGraphicsPresetName, setGraphicsPresetName } from "./graphics.js?v=1.1.1";
+import { writeSave, readSave, hasSave } from "./save.js?v=1.1.1";
 import { createChaseCharacter, applyChaseCostume, createNoFaceCharacter, costumeStyles } from "./character.js?v=1.1.1";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
@@ -273,8 +274,18 @@ const state = {
   hitSoundCooldown: 0,
   lastDamageTime: 0,
   toastTimer: 0,
-  radioTimer: 0
+  radioTimer: 0,
+  menu: "title",
+  menuStack: []
 };
+
+// Player settings (persisted separately from saves).
+const SETTINGS_KEY = "hh.settings";
+const settings = Object.assign(
+  { master: 80, music: 60, sfx: 85, camSensitivity: 100, invertY: false, reduceFlashes: false, showTouch: matchMedia("(pointer: coarse)").matches },
+  (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch { return {}; } })()
+);
+function persistSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* ignore */ } }
 
 const input = {
   forward: 0,
@@ -374,6 +385,10 @@ function ensureAudio() {
   listener.musicGain = listener.ctx.createGain();
   listener.musicGain.gain.value = 1.45;
   listener.musicGain.connect(listener.gain);
+
+  listener.sfxGain = listener.ctx.createGain();
+  listener.sfxGain.connect(listener.gain);
+  applyAudioSettings();
 }
 
 function playTone(freq, freqEnd, duration, type = "sine", vol = 0.4) {
@@ -394,7 +409,7 @@ function playTone(freq, freqEnd, duration, type = "sine", vol = 0.4) {
   gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
   
   osc.connect(gain);
-  gain.connect(listener.gain);
+  gain.connect(listener.sfxGain || listener.gain);
   
   osc.start(now);
   osc.stop(now + duration + 0.02);
@@ -1453,7 +1468,7 @@ function updateNoFaceAI(dt) {
 
 // RENDER & ENVIRONMENT LOOP
 function triggerLightning() {
-  if (hud.flash) hud.flash.style.background = "rgba(198, 227, 255, 0.55)";
+  if (hud.flash) hud.flash.style.background = settings.reduceFlashes ? "rgba(198, 227, 255, 0.12)" : "rgba(198, 227, 255, 0.55)";
   scene.background.set(0x3e4f6d);
   scene.fog.color.set(0x313f57);
   soundThunder();
@@ -1549,7 +1564,7 @@ function updateCamera(dt) {
   const radius = state.reviewMode ? 4.7 : 11.5;
   const verticalSwing = state.reviewMode ? 1.8 : 1.6;
 
-  const shake = (!state.ended && state.fear > 65) ? (state.fear / 100) * 0.15 : 0;
+  const shake = (!settings.reduceFlashes && !state.ended && state.fear > 65) ? (state.fear / 100) * 0.15 : 0;
   const shakeVec = new THREE.Vector3(
     (Math.random() - 0.5) * shake,
     (Math.random() - 0.5) * shake,
@@ -1585,6 +1600,14 @@ function tick() {
   // slow motion; simulation steps stay clamped for stable movement/collision.
   const realDt = Math.min(clock.getDelta(), 0.25);
   const dt = Math.min(realDt, 0.033);
+  pollGamepad();
+  if (state.menu) {
+    // Menus freeze the simulation; keep rendering the live scene behind them.
+    updateCamera(Math.min(realDt, 0.033) * 0.3);
+    composer.render();
+    return;
+  }
+  autosaveTick(realDt);
   chase.updateAnimation?.(dt, { speed: state.driving ? 0 : (chase.currentSpeed || 0), driving: !!state.driving, turning: chase.turning });
 
   // Cauldron smoke particle spawning
@@ -1864,6 +1887,13 @@ window.addEventListener("resize", () => {
 });
 
 window.addEventListener("keydown", (event) => {
+  if (event.code === "Escape" || event.code === "KeyP") {
+    event.preventDefault();
+    if (state.menu === "pause") closeMenus(); else if (!state.menu) openPause();
+    else if (state.menuStack?.length) menuBack();
+    return;
+  }
+  if (state.menu) return;
   ensureAudio();
   startSpookyMusic();
   
@@ -1929,7 +1959,7 @@ window.addEventListener("keydown", (event) => {
     chase.seated = false;
     chase.playOneShot?.("Wave");
   }
-  if (code === "KeyF" || key === "f") {
+  if ((code === "KeyC" || key === "c") && new URLSearchParams(location.search).has("dev")) {
     state.reviewMode = !state.reviewMode;
     if (state.reviewMode) {
       setReviewOrbitDefaults();
@@ -2004,9 +2034,10 @@ window.addEventListener("pointermove", (event) => {
   const dy = event.clientY - input.lastY;
   input.lastX = event.clientX;
   input.lastY = event.clientY;
-  input.yaw -= dx * 0.006;
+  const sens = settings.camSensitivity / 100;
+  input.yaw -= dx * 0.006 * sens;
   input.pitch = THREE.MathUtils.clamp(
-    input.pitch - dy * 0.004,
+    input.pitch - dy * 0.004 * sens * (settings.invertY ? -1 : 1),
     state.reviewMode ? -0.3 : -0.65,
     state.reviewMode ? 0.4 : 0.45
   );
@@ -2315,7 +2346,6 @@ function cycleWeapon() {
 // INITIAL RUN
 resetGame();
 updateCamera(0.016);
-tick();
 
 // QA harness: only exposed with ?dev so automated acceptance tests can read
 // state and place Chase next to objectives. Never active in normal play.
@@ -2363,3 +2393,336 @@ if (renderScaleInput) {
     composer.setSize(window.innerWidth, window.innerHeight);
   });
 }
+
+// ---------------------------------------------------------------------------
+// Audio settings
+function applyAudioSettings() {
+  if (!listener.ctx) return;
+  const t = listener.ctx.currentTime;
+  listener.gain.gain.setTargetAtTime(0.38 * (settings.master / 100), t, 0.05);
+  listener.musicGain.gain.setTargetAtTime(1.45 * (settings.music / 100), t, 0.05);
+  if (listener.sfxGain) listener.sfxGain.gain.setTargetAtTime(settings.sfx / 100, t, 0.05);
+}
+
+// ---------------------------------------------------------------------------
+// Save / load
+function serializeGame() {
+  return {
+    mission: state.mission,
+    story: { ...state.story },
+    upgrades: { ...state.upgrades },
+    carUpgrades: { ...state.carUpgrades },
+    cash: state.cash, candy: state.candy, eggs: state.eggs,
+    inventory: { ...state.inventory },
+    ammo: { ...state.ammo },
+    activeWeapon: state.activeWeapon,
+    costumeIndex: state.costumeIndex,
+    health: state.health, fear: state.fear, stamina: state.stamina,
+    timeLeft: state.timeLeft,
+    missionComplete: state.missionComplete,
+    player: { x: chase.group.position.x, z: chase.group.position.z, rot: chase.group.rotation.y },
+    camera: { yaw: input.yaw, pitch: input.pitch },
+    candies: world.candies.map(c => c.collected),
+    cars: world.cars.map(c => ({ x: c.group.position.x, z: c.group.position.z, angle: c.angle ?? c.group.rotation.y })),
+    noFace: noFace ? { x: noFace.group.position.x, z: noFace.group.position.z } : null,
+    settings: { graphics: graphicsPresetName }
+  };
+}
+
+const finite = (v, d) => (typeof v === "number" && Number.isFinite(v) ? v : d);
+const clampWorld = v => THREE.MathUtils.clamp(v, -48, 48);
+
+function applySaveData(d) {
+  resetGame();
+  const missions = ["costume", "garage", "ward", "beacon", "escape"];
+  state.mission = missions.includes(d.mission) ? d.mission : "costume";
+  Object.assign(state.story, d.story || {});
+  Object.assign(state.upgrades, d.upgrades || {});
+  Object.assign(state.carUpgrades, d.carUpgrades || {});
+  Object.assign(state.inventory, d.inventory || {});
+  Object.assign(state.ammo, d.ammo || {});
+  if (typeof d.activeWeapon === "string") state.activeWeapon = d.activeWeapon;
+  state.cash = finite(d.cash, 0); state.candy = finite(d.candy, 0); state.eggs = finite(d.eggs, 12);
+  state.health = THREE.MathUtils.clamp(finite(d.health, 100), 1, 100);
+  state.fear = THREE.MathUtils.clamp(finite(d.fear, 8), 0, 100);
+  state.stamina = THREE.MathUtils.clamp(finite(d.stamina, 100), 0, 100);
+  state.timeLeft = THREE.MathUtils.clamp(finite(d.timeLeft, state.missionDuration), 15, state.missionDuration);
+  state.costumeIndex = Math.abs(Math.trunc(finite(d.costumeIndex, 0))) % costumeStyles.length;
+  applyChaseCostume(chase, state.costumeIndex);
+  if (d.player) {
+    chase.group.position.set(clampWorld(finite(d.player.x, spawn.x)), 0, clampWorld(finite(d.player.z, spawn.z)));
+    chase.group.rotation.y = finite(d.player.rot, Math.PI);
+  }
+  if (d.camera) { input.yaw = finite(d.camera.yaw, input.yaw); input.pitch = finite(d.camera.pitch, input.pitch); }
+  (d.candies || []).forEach((collected, i) => {
+    const c = world.candies[i];
+    if (c && collected) { c.collected = true; c.group.visible = false; }
+  });
+  (d.cars || []).forEach((s, i) => {
+    const car = world.cars[i];
+    if (!car || !s) return;
+    car.group.position.set(clampWorld(finite(s.x, car.x)), 0, clampWorld(finite(s.z, car.z)));
+    car.angle = finite(s.angle, car.rotation);
+    car.group.rotation.y = car.angle;
+  });
+  if (state.carUpgrades.underglow !== "none") {
+    world.cars.forEach(car => { car.underglow.color.setHex(0x55ff00); car.underglow.intensity = 3.8; });
+  }
+  if (noFace && d.noFace) noFace.group.position.set(clampWorld(finite(d.noFace.x, 30)), 0, clampWorld(finite(d.noFace.z, -25)));
+  if (d.missionComplete) { state.missionComplete = true; state.ended = true; }
+  refreshHUD();
+}
+
+let autosaveTimer = 0;
+let lastSaveSignature = "";
+const saveSignature = () => state.mission + "|" + state.candy + "|" + state.missionComplete;
+function saveNow(reason = "manual") {
+  if (state.missionFailed) return { ok: false, reason: "Cannot save after failing" };
+  const result = writeSave(serializeGame());
+  if (result.ok) lastSaveSignature = saveSignature();
+  else if (reason === "manual") console.warn("Save failed:", result.reason);
+  return result;
+}
+function autosaveTick(dt) {
+  if (state.missionFailed || state.reviewMode) return;
+  autosaveTimer += dt;
+  // Save immediately on progress changes, otherwise every 30 seconds.
+  if (saveSignature() !== lastSaveSignature || autosaveTimer > 30) {
+    autosaveTimer = 0;
+    saveNow("auto");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Menus
+const menuRoot = document.getElementById("menuRoot");
+const screens = {};
+document.querySelectorAll("#menuRoot .menu-screen").forEach(el => { screens[el.dataset.screen] = el; });
+const menuStatus = document.getElementById("menuStatus");
+const pauseStatus = document.getElementById("pauseStatus");
+const hudRoot = document.getElementById("hud");
+const minimapRoot = document.getElementById("gpsMinimap");
+
+function showScreen(name) {
+  Object.entries(screens).forEach(([k, el]) => el.classList.toggle("hidden", k !== name));
+  menuRoot.classList.remove("hidden");
+  const first = screens[name]?.querySelector("button:not([disabled]), input, select");
+  first?.focus({ preventScroll: true });
+}
+function setGameplayUiVisible(visible) {
+  hudRoot?.classList.toggle("hidden", !visible);
+  minimapRoot?.classList.toggle("hidden", !visible);
+  updateTouchVisibility();
+}
+function openTitle() {
+  state.menu = "title"; state.menuStack = [];
+  const btn = document.getElementById("btnContinue");
+  const save = readSave();
+  btn.disabled = !save;
+  btn.title = save ? "Saved " + new Date(save.savedAt).toLocaleString() : "No saved game yet";
+  menuStatus.textContent = save?.source === "backup" ? "Your latest save was damaged. Continue will use the backup save." : "";
+  setGameplayUiVisible(false);
+  hideOverlay();
+  showScreen("title");
+}
+function openPause() {
+  if (state.menu) return;
+  state.menu = "pause"; state.menuStack = [];
+  input.forward = 0; input.strafe = 0; input.sprint = false; input.turn = 0;
+  pauseStatus.textContent = "";
+  setGameplayUiVisible(false);
+  showScreen("pause");
+}
+function closeMenus() {
+  state.menu = null; state.menuStack = [];
+  menuRoot.classList.add("hidden");
+  setGameplayUiVisible(true);
+  clock.getDelta(); // don't apply menu time as one big frame
+  ensureAudio();
+  startSpookyMusic();
+}
+function openSub(name) {
+  state.menuStack.push(state.menu);
+  state.menu = name;
+  showScreen(name);
+}
+function menuBack() {
+  const prev = state.menuStack.pop() || "title";
+  state.menu = prev;
+  showScreen(prev);
+}
+
+menuRoot.addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-action]");
+  if (!btn || btn.disabled) return;
+  const a = btn.dataset.action;
+  ensureAudio();
+  soundPickup();
+  if (a === "new") { resetGame(); saveNow("auto"); closeMenus(); }
+  else if (a === "continue") {
+    const save = readSave();
+    if (!save) { menuStatus.textContent = "No saved game was found."; return; }
+    applySaveData(save.data);
+    closeMenus();
+    showToast(save.source === "backup" ? "Loaded backup save." : "Welcome back.");
+  }
+  else if (a === "resume") closeMenus();
+  else if (a === "save") { const r = saveNow("manual"); pauseStatus.textContent = r.ok ? "Game saved." : "Could not save: " + r.reason; }
+  else if (a === "restart") { resetGame(); closeMenus(); }
+  else if (a === "title") { if (!state.missionFailed) saveNow("auto"); openTitle(); }
+  else if (a === "settings" || a === "controls" || a === "credits") openSub(a);
+  else if (a === "back") menuBack();
+  else if (a === "quit") {
+    saveNow("auto");
+    // Desktop/mobile shells expose a native exit; a browser tab can only close itself if script-opened.
+    if (window.hhNative?.quit) window.hhNative.quit();
+    else { window.close(); menuStatus.textContent = "Progress saved. You can close this tab."; }
+  }
+});
+
+// Settings bindings
+function bindRange(id, key, apply) {
+  const el = document.getElementById(id);
+  const out = document.getElementById(id + "Out");
+  if (!el) return;
+  el.value = String(settings[key]);
+  if (out) out.textContent = settings[key] + "%";
+  el.addEventListener("input", () => {
+    settings[key] = Number(el.value);
+    if (out) out.textContent = el.value + "%";
+    persistSettings();
+    apply?.();
+  });
+}
+bindRange("volMaster", "master", applyAudioSettings);
+bindRange("volMusic", "music", applyAudioSettings);
+bindRange("volSfx", "sfx", () => { applyAudioSettings(); soundPickup(); });
+bindRange("camSensitivity", "camSensitivity");
+function bindCheck(id, key, apply) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.checked = !!settings[key];
+  el.addEventListener("change", () => { settings[key] = el.checked; persistSettings(); apply?.(); });
+}
+bindCheck("invertY", "invertY");
+bindCheck("reduceFlashes", "reduceFlashes");
+bindCheck("showTouch", "showTouch", () => updateTouchVisibility());
+
+// Save before a graphics-preset reload; save on tab close; pause when hidden.
+document.getElementById("graphicsQuality")?.addEventListener("change", () => {
+  if (state.menuStack.includes("pause")) saveNow("auto");
+}, { capture: true });
+window.addEventListener("beforeunload", () => { if (!state.menu && !state.missionFailed) saveNow("auto"); });
+document.addEventListener("visibilitychange", () => { if (document.hidden && !state.menu) openPause(); });
+
+// ---------------------------------------------------------------------------
+// Touch controls
+const touchState = { sprint: false, stickId: null, lookId: null, ox: 0, oy: 0, lx: 0, ly: 0 };
+const touchRoot = document.getElementById("touchControls");
+const touchStick = document.getElementById("touchStick");
+const touchKnob = document.getElementById("touchKnob");
+function updateTouchVisibility() {
+  touchRoot?.classList.toggle("hidden", !(settings.showTouch && !state.menu));
+}
+if (touchStick) {
+  touchStick.addEventListener("pointerdown", e => {
+    touchState.stickId = e.pointerId;
+    touchStick.setPointerCapture(e.pointerId);
+    const r = touchStick.getBoundingClientRect();
+    touchState.ox = r.left + r.width / 2; touchState.oy = r.top + r.height / 2;
+  });
+  touchStick.addEventListener("pointermove", e => {
+    if (e.pointerId !== touchState.stickId) return;
+    const max = 48;
+    let dx = e.clientX - touchState.ox, dy = e.clientY - touchState.oy;
+    const len = Math.hypot(dx, dy);
+    if (len > max) { dx *= max / len; dy *= max / len; }
+    touchKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+    input.strafe = dx / max; input.forward = -dy / max;
+  });
+  const end = e => {
+    if (e.pointerId !== touchState.stickId) return;
+    touchState.stickId = null; touchKnob.style.transform = ""; input.strafe = 0; input.forward = 0;
+  };
+  touchStick.addEventListener("pointerup", end);
+  touchStick.addEventListener("pointercancel", end);
+}
+touchRoot?.querySelectorAll("button[data-touch]").forEach(b => {
+  const t = b.dataset.touch;
+  b.addEventListener("pointerdown", e => {
+    e.preventDefault(); ensureAudio();
+    if (t === "interact") { chase.playOneShot?.("Grip"); triggerInteraction(); }
+    if (t === "jump" && !state.driving) chase.playOneShot?.("Jump");
+    if (t === "bomb") { chase.playOneShot?.("Point"); triggerActiveWeapon(); }
+    if (t === "sprint") { touchState.sprint = !touchState.sprint; input.sprint = touchState.sprint; b.classList.toggle("active", touchState.sprint); }
+    if (t === "pause") openPause();
+  });
+});
+// Drag on the right part of the screen to look around on touch devices.
+canvas.addEventListener("touchstart", e => {
+  const t = e.changedTouches[0];
+  if (t.clientX > window.innerWidth * 0.4) { touchState.lookId = t.identifier; touchState.lx = t.clientX; touchState.ly = t.clientY; }
+}, { passive: true });
+canvas.addEventListener("touchmove", e => {
+  for (const t of e.changedTouches) {
+    if (t.identifier !== touchState.lookId) continue;
+    const sens = settings.camSensitivity / 100;
+    input.yaw -= (t.clientX - touchState.lx) * 0.008 * sens;
+    input.pitch = THREE.MathUtils.clamp(input.pitch - (t.clientY - touchState.ly) * 0.005 * sens * (settings.invertY ? -1 : 1), -0.65, 0.45);
+    touchState.lx = t.clientX; touchState.ly = t.clientY;
+  }
+}, { passive: true });
+canvas.addEventListener("touchend", e => {
+  for (const t of e.changedTouches) if (t.identifier === touchState.lookId) touchState.lookId = null;
+}, { passive: true });
+
+// ---------------------------------------------------------------------------
+// Gamepad (standard mapping), polled each frame from tick().
+const padPrev = [];
+let padMoving = false;
+function pollGamepad() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  const gp = [...pads].find(p => p && p.connected);
+  if (!gp) { if (padMoving) { input.forward = 0; input.strafe = 0; padMoving = false; } return; }
+  const pressed = i => !!gp.buttons[i]?.pressed;
+  const edge = i => { const now = pressed(i); const was = padPrev[i]; padPrev[i] = now; return now && !was; };
+  const dz = v => (Math.abs(v) < 0.18 ? 0 : v);
+  if (edge(9)) { if (state.menu === "pause") closeMenus(); else if (!state.menu) openPause(); }
+  if (state.menu) {
+    const focusables = [...(screens[state.menu]?.querySelectorAll("button:not([disabled]), input, select") || [])];
+    const idx = focusables.indexOf(document.activeElement);
+    if (edge(13)) focusables[(idx + 1) % focusables.length]?.focus();
+    if (edge(12)) focusables[(idx - 1 + focusables.length) % focusables.length]?.focus();
+    const el = document.activeElement;
+    if (el?.type === "range") {
+      if (edge(15)) { el.stepUp(); el.dispatchEvent(new Event("input")); }
+      if (edge(14)) { el.stepDown(); el.dispatchEvent(new Event("input")); }
+    }
+    if (edge(0)) el?.click?.();
+    if (edge(1) && state.menuStack.length) menuBack();
+    return;
+  }
+  const lx = dz(gp.axes[0] || 0), ly = dz(gp.axes[1] || 0);
+  if (lx || ly) { input.strafe = lx; input.forward = -ly; padMoving = true; }
+  else if (padMoving) { input.forward = 0; input.strafe = 0; padMoving = false; }
+  const rx = dz(gp.axes[2] || 0), ry = dz(gp.axes[3] || 0);
+  const sens = settings.camSensitivity / 100;
+  input.yaw -= rx * 0.05 * sens;
+  input.pitch = THREE.MathUtils.clamp(input.pitch - ry * 0.035 * sens * (settings.invertY ? -1 : 1), -0.65, 0.45);
+  if (pressed(5)) input.sprint = true;
+  else if (padPrev.sprint) input.sprint = touchState.sprint;
+  padPrev.sprint = pressed(5);
+  if (edge(0) && !state.driving && !state.ended) { chase.seated = false; chase.playOneShot?.("Jump"); }
+  if (edge(2)) { chase.playOneShot?.("Grip"); triggerInteraction(); }
+  if (edge(3)) { chase.playOneShot?.("Point"); triggerActiveWeapon(); }
+  if (edge(1) && !state.driving && !state.ended) {
+    chase.seated = !chase.seated;
+    if (chase.seated) chase.playOneShot?.("Sit"); else chase.stopOneShot?.();
+  }
+  if (edge(12)) chase.playOneShot?.("Wave");
+  if (edge(4)) toggleVehicleDriving();
+}
+
+openTitle();
+// Start the loop last so every module-level binding above is initialised.
+tick();

@@ -452,3 +452,84 @@ code {
   height: 100%;
   display: block;
 }
+
+/* ---------- Menus ---------- */
+.hidden { display: none !important; }
+.menu-root {
+  position: fixed; inset: 0; z-index: 2000;
+  display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(ellipse at 30% 20%, rgba(70, 28, 8, 0.55), rgba(3, 4, 10, 0.92) 70%);
+  backdrop-filter: blur(3px);
+  font-family: inherit; color: #f4ece1;
+}
+.menu-screen {
+  width: min(560px, 92vw); max-height: 92vh; overflow-y: auto;
+  background: rgba(8, 10, 20, 0.86);
+  border: 1px solid rgba(255, 143, 61, 0.28);
+  border-radius: 20px; padding: 32px 36px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+}
+.title-art { text-align: center; margin-bottom: 24px; }
+.title-art .eyebrow { letter-spacing: 0.4em; color: #ff9b4a; font-size: 13px; }
+.game-title {
+  font-size: clamp(40px, 7vw, 64px); line-height: 1; margin: 6px 0 10px;
+  letter-spacing: 0.04em; text-transform: uppercase;
+  color: #fff3e4; text-shadow: 0 0 24px rgba(255, 120, 40, 0.45);
+}
+.tagline { color: #cbbfae; font-size: 15px; margin: 0; }
+.menu-heading { margin: 0 0 18px; font-size: 26px; letter-spacing: 0.04em; }
+.menu-sub { margin: 18px 0 6px; font-size: 16px; }
+.menu-list { display: flex; flex-direction: column; gap: 10px; }
+.menu-btn {
+  width: 100%; padding: 13px 18px; font-size: 16px; font-weight: 600; letter-spacing: 0.02em;
+  color: #f4ece1; background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.15s;
+}
+.menu-btn:hover, .menu-btn:focus-visible {
+  background: rgba(255, 130, 50, 0.22); border-color: rgba(255, 150, 70, 0.7); outline: none; transform: translateX(3px);
+}
+.menu-btn[disabled] { opacity: 0.38; cursor: not-allowed; transform: none; }
+.menu-screen > .menu-btn { margin-top: 18px; }
+.menu-status { min-height: 1.2em; margin: 14px 0 0; color: #ffcf9c; font-size: 14px; text-align: center; }
+.menu-note { color: #b9ad9c; font-size: 14px; line-height: 1.5; }
+.settings-grid { display: grid; gap: 12px; }
+.settings-grid h3 { margin: 10px 0 0; font-size: 13px; letter-spacing: 0.2em; text-transform: uppercase; color: #ff9b4a; }
+.settings-grid label { display: grid; grid-template-columns: 1fr 1.2fr 48px; align-items: center; gap: 10px; font-size: 15px; }
+.settings-grid label.check { grid-template-columns: 22px 1fr; }
+.settings-grid select { grid-column: 2 / 4; padding: 8px; border-radius: 8px; background: #111827; color: #fff; border: 1px solid #374151; font-size: 15px; }
+.settings-grid input[type="range"] { width: 100%; accent-color: #ff8b2b; }
+.settings-grid input[type="checkbox"] { width: 18px; height: 18px; accent-color: #ff8b2b; }
+.settings-grid output { text-align: right; font-variant-numeric: tabular-nums; color: #cbbfae; }
+.controls-table { display: grid; gap: 6px; }
+.controls-table div { display: flex; justify-content: space-between; gap: 16px; padding: 7px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.07); font-size: 15px; }
+.controls-table span { color: #cbbfae; text-align: right; }
+.credits p { color: #d8cdbd; line-height: 1.55; }
+
+/* ---------- Touch controls ---------- */
+.touch-controls { position: fixed; inset: auto 0 0 0; height: 0; z-index: 1500; pointer-events: none; }
+.touch-stick {
+  position: fixed; left: 28px; bottom: 28px; width: 128px; height: 128px; border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08); border: 2px solid rgba(255, 255, 255, 0.22);
+  pointer-events: auto; touch-action: none;
+}
+.touch-knob {
+  position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%;
+  background: rgba(255, 150, 70, 0.55); border: 2px solid rgba(255, 210, 170, 0.7); pointer-events: none;
+}
+.touch-buttons {
+  position: fixed; right: 22px; bottom: 26px; display: grid; grid-template-columns: repeat(2, 72px); gap: 12px;
+  pointer-events: auto;
+}
+.touch-buttons button {
+  height: 72px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.25);
+  background: rgba(10, 12, 24, 0.6); color: #fff; font-weight: 700; font-size: 14px; touch-action: none;
+}
+.touch-buttons button.active { background: rgba(255, 140, 60, 0.6); }
+.touch-buttons button[data-touch="pause"] { position: fixed; top: 16px; right: 16px; width: 52px; height: 52px; }
+
+@media (max-width: 760px) {
+  .menu-screen { padding: 22px 20px; }
+  .settings-grid label { grid-template-columns: 1fr 1fr 44px; font-size: 14px; }
+  #hud .notes, #hud .pipeline, #hud .brand p { display: none; }
+}
