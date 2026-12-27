@@ -2421,6 +2421,7 @@ if (new URLSearchParams(location.search).has("dev")) {
     cars: () => world.cars.map(c => ({ type: c.type || "parked", x: c.group.position.x, z: c.group.position.z, speed: c.speed })),
     placeNearCar: () => { const c = world.cars.find(c => c.type !== "traffic"); if (!c) return false; chase.group.position.set(c.group.position.x + 1.2, 0, c.group.position.z); return true; },
     blockedAt: (x, z) => pointBlocked(x, z, 0.5),
+    activeSpeed: () => state.activeCar ? state.activeCar.speed : null,
     noFacePos: () => noFace ? [noFace.group.position.x, noFace.group.position.z] : null,
     solids: () => world.solids.filter(s => s.minX !== undefined).map(s => [s.minX, s.maxX, s.minZ, s.maxZ]),
     target: () => { const z = currentMissionZone(); return z ? { type: z.type, x: z.ring.position.x, z: z.ring.position.z, r: z.radius } : null; },
