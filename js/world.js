@@ -232,7 +232,7 @@ export function createWorld(scene) {
 
   // Ground Textures (Grainy & Cracked Asphalt)
   const asphaltTexture = createCanvasTexture(512, 512, (ctx, w, h) => {
-    ctx.fillStyle = "#16171d";
+    ctx.fillStyle = "#3b3e48";
     ctx.fillRect(0, 0, w, h);
 
     // Fine grain road noise
@@ -265,8 +265,8 @@ export function createWorld(scene) {
 
   const grassTexture = createCanvasTexture(512, 512, (ctx, w, h) => {
     const gradient = ctx.createLinearGradient(0, 0, 0, h);
-    gradient.addColorStop(0, "#112214");
-    gradient.addColorStop(1, "#0a120c");
+    gradient.addColorStop(0, "#2c4a2f");
+    gradient.addColorStop(1, "#203a24");
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, w, h);
     for (let i = 0; i < 2600; i++) {
@@ -307,7 +307,7 @@ export function createWorld(scene) {
   const asphaltMaterial = new THREE.MeshStandardMaterial({
     map: asphaltTexture,
     color: 0xdfe5ff,
-    roughness: 0.15, // Wet and shiny specular reflections!
+    roughness: 0.38, // Wet sheen without turning the road black
     metalness: 0.08
   });
 
