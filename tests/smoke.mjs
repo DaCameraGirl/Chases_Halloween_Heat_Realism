@@ -120,6 +120,22 @@ check(await page.evaluate(() => __hh.state.mission) === "costume", "New Game sta
 const au = await page.evaluate(() => __hh.audioState());
 check(au.attached && ["music", "ambience", "sfx", "master"].every(b => au.buses.includes(b)), "audio engine attached with music/ambience/sfx buses");
 
+// Connectivity: every mission destination is reachable from spawn on foot (r 0.5) and by car (r 1.2).
+const reach = await page.evaluate(() => {
+  const res = {};
+  for (const r of [0.5, 1.2]) {
+    const S = 1, N = 110, off = 55, seen = new Uint8Array(N * N), q = [];
+    const p = __hh.chasePos(); const sx = Math.round(p[0] + off), sz = Math.round(p[2] + off);
+    seen[sz * N + sx] = 1; q.push([sx, sz]);
+    while (q.length) { const [x, z] = q.pop(); for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1]]) { const nx = x + dx, nz = z + dz; if (nx < 0 || nz < 0 || nx >= N || nz >= N || seen[nz * N + nx]) continue; if (__hh.blockedAt(nx - off, nz - off, r)) { seen[nz * N + nx] = 2; continue; } seen[nz * N + nx] = 1; q.push([nx, nz]); } }
+    res[r] = __hh.zoneTargets().map(zt => { for (let x = -zt.r; x <= zt.r; x++) for (let z = -zt.r; z <= zt.r; z++) { const gx = Math.round(zt.x + x + off), gz = Math.round(zt.z + z + off); if (Math.hypot(x, z) <= zt.r && seen[gz * N + gx] === 1) return null; } return zt.type; }).filter(Boolean);
+  }
+  return res;
+});
+check(reach["0.5"].length === 0, "all mission destinations reachable on foot " + JSON.stringify(reach["0.5"]));
+check(reach["1.2"].length === 0, "all mission destinations reachable by car " + JSON.stringify(reach["1.2"]));
+check(await page.evaluate(() => __hh.audioFx()) === 10, "candy, bomb, stun, menu, victory, vehicle and pause-duck sounds present");
+
 // Driving: enter, accelerate, brake/reverse, steer, exit to a free spot.
 await page.keyboard.press("r"); await page.waitForTimeout(300);
 await page.evaluate(() => __hh.placeNearCar()); await page.waitForTimeout(200);

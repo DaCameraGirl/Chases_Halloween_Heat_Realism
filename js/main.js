@@ -474,8 +474,8 @@ function startSpookyMusic() {
   listener.musicTimer = window.setInterval(pulse, 900);
 }
 
-function soundPickup() { playTone(520, 1040, 0.15, "triangle", 0.2); }
-function soundHit() { playTone(180, 80, 0.25, "sawtooth", 0.35); }
+function soundPickup() { if (audio.isAttached()) audio.candy(); else playTone(520, 1040, 0.15, "triangle", 0.2); }
+function soundHit() { if (audio.isAttached()) audio.stun(); else playTone(180, 80, 0.25, "sawtooth", 0.35); }
 function soundUpgrade() {
   playTone(330, 660, 0.2, "sine", 0.25);
   setTimeout(() => playTone(495, 990, 0.25, "sine", 0.2), 80);
@@ -584,6 +584,7 @@ function completeMission() {
   state.missionComplete = true;
   state.ended = true;
   audio.sting("complete");
+  setTimeout(() => audio.victory(), 900);
   setOverlay(
     "Mission Complete",
     "Safehouse Secured!",
@@ -787,10 +788,11 @@ function throwCandyBomb() {
     position: mesh.position
   });
 
-  playTone(720, 280, 0.18, "triangle", 0.24);
+  audio.bombThrow();
 }
 
 function spawnExplosion(pos) {
+  audio.bombBurst();
   const count = 15;
   const geom = new THREE.BoxGeometry(0.08, 0.08, 0.08);
   const mat = new THREE.MeshBasicMaterial({ color: 0xffb743, transparent: true, opacity: 0.9 });
@@ -1047,6 +1049,9 @@ function applyMovement(dt) {
       state.stamina = Math.min(100, state.stamina + dt * 10);
     }
 
+    const braking = accelInput * car.speed < 0 && Math.abs(car.speed) > 1.5;
+    if (braking && !car._braking) audio.brake(Math.min(1, Math.abs(car.speed) / maxSpeed + 0.3));
+    car._braking = braking;
     if (accelInput * car.speed < 0 && Math.abs(car.speed) > 4) audio.tyreScreech(Math.abs(car.speed) / maxSpeed);
     else audio.tyreScreech(0);
     car.speed += accelInput * accel * dt;
@@ -2352,6 +2357,7 @@ function toggleVehicleDriving() {
   if (state.ended || state.reviewMode) return;
 
   if (state.driving) {
+    audio.carDoor(false);
     const car = state.activeCar;
     if (!car) return;
     state.driving = false;
@@ -2380,6 +2386,7 @@ function toggleVehicleDriving() {
 
     if (nearest) {
       state.driving = true;
+      audio.carDoor(true);
       state.activeCar = nearest;
       chase.group.visible = false;
       showToast("Entered vehicle. W/S to drive, A/D to steer, F to exit.");
@@ -2430,7 +2437,9 @@ if (new URLSearchParams(location.search).has("dev")) {
     audioState: () => ({ attached: audio.isAttached(), ctx: listener.ctx?.state ?? "none", buses: Object.keys(audio.getBuses()) }),
     cars: () => world.cars.map(c => ({ type: c.type || "parked", x: c.group.position.x, z: c.group.position.z, speed: c.speed })),
     placeNearCar: () => { const c = world.cars.find(c => c.type !== "traffic"); if (!c) return false; chase.group.position.set(c.group.position.x + 1.2, 0, c.group.position.z); return true; },
-    blockedAt: (x, z) => pointBlocked(x, z, 0.5),
+    blockedAt: (x, z, r = 0.5) => pointBlocked(x, z, r),
+    zoneTargets: () => world.zones.map(z => ({ type: z.type, x: z.ring.position.x, z: z.ring.position.z, r: z.radius })),
+    audioFx: () => ["candy","bombThrow","bombBurst","stun","uiClick","victory","brake","carDoor","purchase","setMenuDuck"].filter(k => typeof audio[k] === "function").length,
     activeSpeed: () => state.activeCar ? state.activeCar.speed : null,
     noFacePos: () => noFace ? [noFace.group.position.x, noFace.group.position.z] : null,
     solids: () => world.solids.filter(s => s.minX !== undefined).map(s => [s.minX, s.maxX, s.minZ, s.maxZ]),
@@ -2578,6 +2587,7 @@ const pauseStatus = document.getElementById("pauseStatus");
 const hudRoot = document.getElementById("hud");
 const minimapRoot = document.getElementById("gpsMinimap");
 
+menuRoot.addEventListener("click", e => { if (e.target.closest("button")) audio.uiClick(); });
 function showScreen(name) {
   Object.entries(screens).forEach(([k, el]) => el.classList.toggle("hidden", k !== name));
   menuRoot.classList.remove("hidden");
@@ -2602,6 +2612,7 @@ function openTitle() {
   showScreen("title");
 }
 function openPause() {
+  audio.setMenuDuck(true); audio.setEngine(false);
   if (state.menu) return;
   audio.setEngine(false);
   state.menu = "pause"; state.menuStack = [];
@@ -2613,6 +2624,7 @@ function openPause() {
 function closeMenus() {
   state.menu = null; state.menuStack = [];
   menuRoot.classList.add("hidden");
+  audio.setMenuDuck(false);
   setGameplayUiVisible(true);
   clock.getDelta(); // don't apply menu time as one big frame
   ensureAudio();

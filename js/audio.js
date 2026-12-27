@@ -56,7 +56,8 @@ export function attachAudio(audioContext, masterGain, musicGain) {
   bus.master = masterGain;
   bus.music = musicGain;
   bus.ambience = ctx.createGain();
-  bus.ambience.connect(masterGain);
+  bus.duck = ctx.createGain();
+  bus.ambience.connect(bus.duck).connect(masterGain);
   bus.sfx = ctx.createGain();
   bus.sfx.connect(masterGain);
 }
@@ -186,6 +187,8 @@ export function updateAmbience(p) {
   const near = Math.max(0, 1 - (p.enemyDist ?? 99) / 16);
   amb.breathGain.gain.setTargetAtTime(near * near * 0.22, t, 0.25);
   amb.breathFilter.frequency.setTargetAtTime(500 + 300 * Math.sin(t * 2.1), t, 0.1);
+  if (!amb.nextLeaves) amb.nextLeaves = t + 6;
+  if (t > amb.nextLeaves) { leaves(); amb.nextLeaves = t + 5 + Math.random() * 12; }
   if (t > amb.nextCritter) {
     if (!muffled && near < 0.3) critter();
     amb.nextCritter = t + 4 + Math.random() * 9;
@@ -363,3 +366,77 @@ export function startMusic() {
   };
   phrase();
 }
+
+// ---------------------------------------------------------------- menus / pause
+/** Ambience drops to 25% while a menu is open (pause, title, settings). */
+export function setMenuDuck(on) {
+  if (!ctx || !bus.duck) return;
+  bus.duck.gain.setTargetAtTime(on ? 0.25 : 1, ctx.currentTime, 0.15);
+}
+
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+function tone(f0, f1, dur, type, peak, when = 0, dest = bus.sfx) {
+  const t = ctx.currentTime + when;
+  const o = ctx.createOscillator(); const g = ctx.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t);
+  if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  o.connect(g).connect(dest); env(g, t, peak, 0.005, dur); o.start(t); o.stop(t + dur + 0.05);
+}
+
+function noiseBurst(freq, q, dur, peak, when = 0, type = "bandpass") {
+  const t = ctx.currentTime + when;
+  const s = noiseSource(false); const f = ctx.createBiquadFilter(); const g = ctx.createGain();
+  f.type = type; f.frequency.value = freq; f.Q.value = q;
+  s.connect(f).connect(g).connect(bus.sfx); env(g, t, peak, 0.004, dur); s.start(t, Math.random()); s.stop(t + dur + 0.05);
+}
+
+export function uiClick() { if (!ctx) return; tone(rnd(900, 1000), 600, 0.05, "triangle", 0.05); }
+
+/** Candy wrapper crinkle plus a small chime, randomized so repeats differ. */
+export function candy() {
+  if (!ctx) return;
+  for (let i = 0; i < 4; i++) noiseBurst(rnd(3500, 6500), 4, 0.03, 0.05, i * rnd(0.015, 0.03));
+  const base = [659.3, 784, 880, 987.8][Math.floor(Math.random() * 4)];
+  tone(base, base, 0.22, "sine", 0.07, 0.05); tone(base * 1.5, base * 1.5, 0.3, "sine", 0.04, 0.11);
+}
+
+export function bombThrow() {
+  if (!ctx) return;
+  const t = ctx.currentTime; const s = noiseSource(false); const f = ctx.createBiquadFilter(); const g = ctx.createGain();
+  f.type = "bandpass"; f.Q.value = 2; f.frequency.setValueAtTime(500, t); f.frequency.exponentialRampToValueAtTime(2200, t + 0.25);
+  s.connect(f).connect(g).connect(bus.sfx); env(g, t, 0.12, 0.05, 0.25); s.start(t, Math.random()); s.stop(t + 0.35);
+}
+
+/** Candy bomb burst: soft thump, sugary crackle and sparkle. */
+export function bombBurst() {
+  if (!ctx) return;
+  tone(140, 45, 0.35, "sine", 0.3);
+  noiseBurst(900, 0.8, 0.3, 0.18, 0, "lowpass");
+  for (let i = 0; i < 6; i++) tone(rnd(1800, 3200), rnd(1400, 2400), 0.08, "triangle", 0.025, 0.05 + i * rnd(0.03, 0.06));
+}
+
+/** No-Face stunned: descending shimmer and a hollow moan. */
+export function stun() {
+  if (!ctx) return;
+  [1318, 1174, 987.8, 880].forEach((f, i) => tone(f, f * 0.97, 0.25, "sine", 0.05, i * 0.07));
+  const t = ctx.currentTime; const o = ctx.createOscillator(); const lp = ctx.createBiquadFilter(); const g = ctx.createGain();
+  o.type = "sawtooth"; o.frequency.setValueAtTime(rnd(160, 190), t); o.frequency.exponentialRampToValueAtTime(70, t + 0.9);
+  lp.type = "lowpass"; lp.frequency.value = 500; o.connect(lp).connect(g).connect(bus.sfx); env(g, t, 0.09, 0.1, 0.8); o.start(t); o.stop(t + 1);
+}
+
+export function purchase() { if (!ctx) return; tone(523.3, 523.3, 0.12, "triangle", 0.07); tone(784, 784, 0.25, "triangle", 0.06, 0.08); }
+
+export function brake(amount = 1) { if (!ctx) return; noiseBurst(rnd(2400, 3000), 12, 0.25, 0.04 * amount); }
+
+export function carDoor(open = true) { if (!ctx) return; noiseBurst(open ? 1200 : 700, 1.5, 0.08, 0.12); tone(open ? 220 : 120, 80, 0.1, "sine", 0.12, open ? 0 : 0.02); }
+
+/** Campaign victory: a short minor-to-major cadence (D minor to D major). */
+export function victory() {
+  if (!ctx) return;
+  [[293.7, 349.2, 440], [233.1, 293.7, 349.2], [261.6, 329.6, 392], [293.7, 370, 440, 587.3]].forEach((ch, i) =>
+    ch.forEach(f => tone(f, f, i === 3 ? 2.2 : 0.55, "triangle", 0.05, i * 0.45, bus.music || bus.sfx)));
+}
+
+/** Occasional leaf rustles carried on gusts; called from updateAmbience. */
+function leaves() { for (let i = 0; i < 8; i++) noiseBurst(rnd(2500, 5000), 3, rnd(0.03, 0.08), rnd(0.01, 0.03), i * rnd(0.03, 0.09)); }
