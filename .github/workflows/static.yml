@@ -32,6 +32,11 @@ jobs:
             --exclude 'assets/models/reference/' --exclude 'assets/models/source/' \
             --exclude '*.jpeg' --exclude '*.jpg' --exclude '*.PNG' --exclude 'private/'
           if find _site -iname 'IMG_*' | grep -q .; then echo 'Private image leaked'; exit 1; fi
+      - name: Stamp release version into module URLs (cache busting)
+        run: |
+          V=${GITHUB_SHA::7}
+          sed -i -E "s/\?v=[0-9A-Za-z.]+/?v=$V/g" _site/index.html _site/js/*.js
+          grep -o 'v=[0-9a-f]*' _site/index.html | head -1
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
