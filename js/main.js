@@ -721,6 +721,7 @@ function resetGame() {
     car.group.position.set(car.x, 0, car.z);
     car.group.rotation.y = car.rotation;
     car.underglow.intensity = 0;
+    world.updateCarSolid(car);
   });
 
   // Reset stashes
@@ -1060,10 +1061,11 @@ function applyMovement(dt) {
 
     let collideX = false;
     let collideZ = false;
-    const r = 1.35; // Larger collision boundary for drivable cars
+    const r = 1.2; // Car half-extent used against other solids
 
     for (const solid of world.solids) {
       if (solid.minX === undefined || solid.minZ === undefined) continue;
+      if (solid.car === car) continue; // never collide with itself
 
       if (targetX + r >= solid.minX && targetX - r <= solid.maxX &&
           car.group.position.z + r >= solid.minZ && car.group.position.z - r <= solid.maxZ) {
@@ -1090,6 +1092,8 @@ function applyMovement(dt) {
     } else {
       car.speed *= -0.25;
     }
+
+    world.updateCarSolid(car);
 
     // Bind Chase camera focus to car coordinates
     chase.group.position.copy(car.group.position);
@@ -1801,30 +1805,36 @@ function tick() {
     }
   }
 
-  // Move Traffic Cars
+  // Move traffic along the real street lanes (right-hand traffic through the
+  // central intersection), yielding to Chase and other vehicles.
   world.cars.forEach(car => {
-    if (car.type === "traffic") {
-      const speed = 8.5;
-      if (!car.dir) car.dir = "east";
-      
-      if (car.dir === "east") {
-        car.group.position.x += speed * dt;
-        car.group.rotation.y = Math.PI / 2;
-        if (car.group.position.x >= 35) car.dir = "south";
-      } else if (car.dir === "south") {
-        car.group.position.z += speed * dt;
-        car.group.rotation.y = 0;
-        if (car.group.position.z >= 35) car.dir = "west";
-      } else if (car.dir === "west") {
-        car.group.position.x -= speed * dt;
-        car.group.rotation.y = -Math.PI / 2;
-        if (car.group.position.x <= -35) car.dir = "north";
-      } else if (car.dir === "north") {
-        car.group.position.z -= speed * dt;
-        car.group.rotation.y = Math.PI;
-        if (car.group.position.z <= -35) car.dir = "east";
-      }
+    if (car.type !== "traffic") return;
+    if (!car.route) {
+      car.route = [[3,-44],[3,-3],[44,-3],[44,3],[3,3],[3,44],[-3,44],[-3,3],[-44,3],[-44,-3],[-3,-3],[-3,-44]];
+      car.wp = 1;
+      car.group.position.set(3, 0, -30);
+      car.cruise = 0;
     }
+    const p = car.group.position;
+    const [tx, tz] = car.route[car.wp];
+    const dx = tx - p.x, dz = tz - p.z, dist = Math.hypot(dx, dz);
+    if (dist < 0.8) { car.wp = (car.wp + 1) % car.route.length; return; }
+    const heading = Math.atan2(dx, dz);
+    // Smoothly turn toward the next waypoint.
+    let diff = heading - car.angle; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    car.angle += THREE.MathUtils.clamp(diff, -2.4 * dt, 2.4 * dt);
+    car.group.rotation.y = car.angle;
+    // Yield: brake if Chase or another vehicle is ahead in the lane.
+    const fx = Math.sin(car.angle), fz = Math.cos(car.angle);
+    const ahead = (ox, oz, range) => { const rx = ox - p.x, rz = oz - p.z; const along = rx * fx + rz * fz; return along > 0 && along < range && Math.abs(rx * fz - rz * fx) < 2.2; };
+    let target = Math.abs(diff) > 0.6 ? 4 : 8.5;
+    if (!state.driving && ahead(chase.group.position.x, chase.group.position.z, 7)) target = 0;
+    for (const other of world.cars) if (other !== car && ahead(other.group.position.x, other.group.position.z, 6)) target = 0;
+    car.cruise += THREE.MathUtils.clamp(target - car.cruise, -14 * dt, 5 * dt);
+    p.x += fx * car.cruise * dt;
+    p.z += fz * car.cruise * dt;
+    car.speed = car.cruise;
+    world.updateCarSolid(car);
   });
 
   // Kid Rescue Logic
@@ -2528,6 +2538,7 @@ function applySaveData(d) {
     car.group.position.set(clampWorld(finite(s.x, car.x)), 0, clampWorld(finite(s.z, car.z)));
     car.angle = finite(s.angle, car.rotation);
     car.group.rotation.y = car.angle;
+    world.updateCarSolid(car);
   });
   if (state.carUpgrades.underglow !== "none") {
     world.cars.forEach(car => { car.underglow.color.setHex(0x55ff00); car.underglow.intensity = 3.8; });
