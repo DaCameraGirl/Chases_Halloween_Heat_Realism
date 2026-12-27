@@ -2184,3 +2184,20 @@ function cycleWeapon() {
 resetGame();
 updateCamera(0.016);
 tick();
+
+// QA harness: only exposed with ?dev so automated acceptance tests can read
+// state and place Chase next to objectives. Never active in normal play.
+if (new URLSearchParams(location.search).has("dev")) {
+  window.__hh = {
+    get state() { return state; },
+    zones: () => world.zones.map(z => ({ type: z.type, x: z.ring.position.x, z: z.ring.position.z, r: z.radius })),
+    chasePos: () => chase.group.position.toArray().map(v => +v.toFixed(2)),
+    placeAt(type) {
+      const z = world.zones.find(q => q.type === type);
+      if (!z) return false;
+      chase.group.position.set(z.ring.position.x, 0, z.ring.position.z + 0.3);
+      return true;
+    },
+    current: () => currentMissionZone()?.type ?? null
+  };
+}
