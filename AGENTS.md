@@ -45,3 +45,22 @@ Read this before changing the repository.
 ## Hosting
 - Current: GitHub Pages (keep it until the replacement passes acceptance).
 - Planned: `chaseshalloweenheat.compassultra.com` on existing CheetahCloud infrastructure, coordinated with the CheetahCloud-CICD maintainer (HP-08). No Vercel or Netlify.
+
+<!-- quality-standards v1 (Angela, 2026-12-27). Keep this block the same in every project; put project details outside it. -->
+## Quality and release standards (permanent, every project)
+
+AI-generated code meets the same standards as professionally developed human-written code.
+
+- Every change has a regression test. Never weaken, skip or delete an existing assertion just to make CI pass.
+- Every control must do its job, not just react to a click. Test complete customer workflows through the real interface.
+- Games: real gameplay and visual acceptance. Desktop: the installed package. Mobile: emulator and physical device are separate results.
+- Verify security, account isolation, permissions, billing, persistence and recovery where they apply.
+- A deployment names the exact verified commit, has a rollback procedure, and is checked after it is live.
+- Call a check passed, failed, skipped, not run, unavailable or not applicable, and say where it ran. Never report a skipped, unavailable or unexecuted test as passed.
+- High-risk changes (sign-in, permissions, billing, stored data, secrets, deployment, CI) get a review from another session or Angela wherever practical. Write down who reviewed.
+- Severity decides: open critical defects block a release; unrelated cosmetic ones do not delay verified improvements.
+- Production issue: reproduce it, find the root cause, fix it, add a test that fails without the fix.
+- Ownership, deployment procedures and resource limits stay as they are. No second testing project, no restart of finished work.
+<!-- /quality-standards -->
+
+Full text, severity table, evidence templates and the check: `docs/QUALITY-STANDARDS.md` in the private repository DaCameraGirl/CheetahCloud-CICD.
