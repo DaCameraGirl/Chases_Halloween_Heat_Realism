@@ -1,6 +1,6 @@
-import * as THREE from "three";
-import { createWorld } from "./world.js";
-import { createChaseCharacter, applyChaseCostume, createNoFaceCharacter, costumeStyles } from "./character.js";
+﻿import * as THREE from "three";
+import { createWorld } from "./world.js?v=1.1.0";
+import { createChaseCharacter, applyChaseCostume, createNoFaceCharacter, costumeStyles } from "./character.js?v=1.1.0";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
@@ -1235,7 +1235,7 @@ function interactWithZone(zone) {
     if (!state.carUpgrades.nitro) {
       state.cash -= 120;
       state.carUpgrades.nitro = true;
-      showToast("🚗 Tuner Shop: Nitrous Boost installed! (Hold Shift in car)");
+      showToast("ðŸš— Tuner Shop: Nitrous Boost installed! (Hold Shift in car)");
       soundUpgrade();
     } else if (state.carUpgrades.engine < 3) {
       if (state.cash < 180) {
@@ -1244,7 +1244,7 @@ function interactWithZone(zone) {
       }
       state.cash -= 180;
       state.carUpgrades.engine++;
-      showToast(`🚗 Tuner Shop: Engine Stage ${state.carUpgrades.engine} tuned!`);
+      showToast(`ðŸš— Tuner Shop: Engine Stage ${state.carUpgrades.engine} tuned!`);
       soundUpgrade();
     } else if (state.carUpgrades.underglow === "none") {
       state.cash -= 120;
@@ -1253,7 +1253,7 @@ function interactWithZone(zone) {
         car.underglow.color.setHex(0x55ff00);
         car.underglow.intensity = 3.8;
       });
-      showToast("🚗 Tuner Shop: Neon Underglow activated!");
+      showToast("ðŸš— Tuner Shop: Neon Underglow activated!");
       soundUpgrade();
     } else {
       showToast("All vehicle upgrades fully unlocked!");
@@ -1584,7 +1584,7 @@ function tick() {
     if (distToNoFace < 1.35) {
       state.noFaceStunTimer = 4.0;
       enemyVelocity.set(0, 0, 0);
-      showToast("🔮 Cauldron Gummy Web trapped No-Face!");
+      showToast("ðŸ”® Cauldron Gummy Web trapped No-Face!");
       soundHit();
       
       // Spawn pink splash particles
@@ -2085,38 +2085,38 @@ if (btnConfirmBrew) {
     if (recipe) {
       if (recipe.reward === "costumeSkeleton") {
         applyChaseCostume(chase, 4);
-        showToast("🔮 Mutated: Skeleton Ghost Costume!");
+        showToast("ðŸ”® Mutated: Skeleton Ghost Costume!");
         setRadio("Cauldron mutated! Chase is dressed as a Skeleton Ghost.");
       } else if (recipe.reward === "costumeCat") {
         applyChaseCostume(chase, 5);
-        showToast("🔮 Mutated: Black Cat Shadow Costume!");
+        showToast("ðŸ”® Mutated: Black Cat Shadow Costume!");
         setRadio("Cauldron mutated! Chase is dressed as a glowing Black Cat.");
       } else if (recipe.reward === "costumeGrim") {
         applyChaseCostume(chase, 3);
-        showToast("🔮 Mutated: Grim Slasher Costume!");
+        showToast("ðŸ”® Mutated: Grim Slasher Costume!");
         setRadio("Cauldron mutated! Chase is dressed as the Grim Slasher.");
       } else if (recipe.reward === "costumePumpkin") {
         applyChaseCostume(chase, 1);
-        showToast("🔮 Mutated: Legendary Pumpkin King Costume!");
+        showToast("ðŸ”® Mutated: Legendary Pumpkin King Costume!");
         setRadio("Cauldron mutated! Chase is wearing the glowing Pumpkin fit.");
       } else if (recipe.reward === "fireBombs") {
         state.eggs += 6;
         state.upgrades.stickyEggs = true;
-        showToast("🔮 Mutated: 6 Fire Candy Bombs!");
+        showToast("ðŸ”® Mutated: 6 Fire Candy Bombs!");
         setRadio("Cauldron mutated! Obtained double-strength Fire Candy Bombs.");
       } else if (recipe.reward === "potionSpeed") {
         state.health = Math.min(100, state.health + 30);
         state.stamina = 100;
         state.cash += 100;
-        showToast("🔮 Mutated: Warlock Speed Potion (+$100 Cash, +30 HP)!");
+        showToast("ðŸ”® Mutated: Warlock Speed Potion (+$100 Cash, +30 HP)!");
         setRadio("Cauldron mutated! Drank speed potion: stamina refueled, health gained.");
       } else if (recipe.reward === "cash250") {
         state.cash += 250;
-        showToast("🔮 Mutated: Golden Crown Upgrade (+$250 Cash)!");
+        showToast("ðŸ”® Mutated: Golden Crown Upgrade (+$250 Cash)!");
         setRadio("Cauldron mutated! Earned $250 gold payout.");
       } else if (recipe.reward === "cash300") {
         state.cash += 300;
-        showToast("🔮 Mutated: Golden Witch Hat (+$300 Cash)!");
+        showToast("ðŸ”® Mutated: Golden Witch Hat (+$300 Cash)!");
         setRadio("Cauldron mutated! Brewed a pure gold Witch Hat worth $300.");
       }
     }
