@@ -79,9 +79,24 @@ function normalizeLoadedCharacter(root, config) {
 
   // Skinned-mesh bind-pose bounds are unreliable; when the asset's native
   // height is known (GLB Factory handoff: 1.80 m, feet at y = 0), scale directly.
-  if (config.nativeHeight > 0 && config.targetHeight > 0) {
-    root.scale.multiplyScalar(config.targetHeight / config.nativeHeight);
+  // Measure from the skeleton when available: skinned bind-pose bounds and
+  // node-level unit scales in the GLB make mesh bounds unreliable.
+  const head = root.getObjectByName("Head");
+  const foot = root.getObjectByName("LeftFoot") || root.getObjectByName("RightFoot");
+  if (head?.isBone && foot?.isBone && config.targetHeight > 0) {
+    const hp = new THREE.Vector3();
+    const fp = new THREE.Vector3();
+    root.updateMatrixWorld(true);
+    head.getWorldPosition(hp);
+    foot.getWorldPosition(fp);
+    // Head bone sits ~87% of standing height; ankle ~4.5%.
+    const measured = (hp.y - fp.y) / (0.87 - 0.045);
+    if (measured > 1e-4) root.scale.multiplyScalar(config.targetHeight / measured);
+    root.updateMatrixWorld(true);
+    foot.getWorldPosition(fp);
+    root.position.y -= fp.y - 0.045 * config.targetHeight;
     root.position.add(new THREE.Vector3(positionX, positionY, positionZ));
+    root.userData.measuredHeight = measured;
     return;
   }
 
