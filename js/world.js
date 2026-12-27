@@ -545,16 +545,8 @@ export function createWorld(scene) {
       group.add(costumeProp);
     }
 
-    // Entrance doorway cut-out visual
-    const doorway = new THREE.Mesh(
-      new THREE.BoxGeometry(1.7, 2.1, 1.2),
-      new THREE.MeshBasicMaterial({ color: 0x11071c })
-    );
-    doorway.position.set(0, 0.9, 3.1);
-    group.add(doorway);
-
     // Dynamic Shop light
-    const shopLight = new THREE.PointLight(0xff7700, 3.0, 16, 1.5);
+    const shopLight = new THREE.PointLight(0xff7700, 2.0, 16, 1.5);
     shopLight.position.set(0, 1.5, 0.5);
     group.add(shopLight);
 
@@ -717,13 +709,13 @@ export function createWorld(scene) {
         // Bubbling Cauldron liquid (larger radius)
         const liquid = new THREE.Mesh(
           new THREE.CircleGeometry(0.96, 16),
-          new THREE.MeshBasicMaterial({ color: 0x39ff14 })
+          new THREE.MeshStandardMaterial({ color: 0x1f3c0f, roughness: 0.2, metalness: 0.1 })
         );
         liquid.rotation.x = -Math.PI / 2;
         liquid.position.set(0, 1.05, -config.d * 0.15);
         group.add(liquid);
 
-        const potionGlow = new THREE.PointLight(0x55ff00, 3.8, 10, 1.5);
+        const potionGlow = new THREE.PointLight(0x3a5f1b, 1.25, 10, 1.5);
         potionGlow.position.set(0, 1.3, -config.d * 0.15);
         group.add(potionGlow);
 

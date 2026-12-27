@@ -1,6 +1,6 @@
-# Chase Photo Refs
+﻿# Chase Photo Refs
 
-This folder keeps the best in-repo modeling references for the first real `chase.glb`.
+PRIVACY: The reference photos are private and are NOT stored in this public repository. They live locally on the HP AIO at `C:\Users\enter\Private_Chase_References` for the GLB Factory session. Never commit or deploy them (blocked by .gitignore and the Pages workflow).
 
 ## Current Reference Set
 
@@ -27,3 +27,4 @@ For the first real model, these matter more than tiny detail:
 - temporary facial expression
 - lighting color shifts between beach and indoor photos
 - tiny skin details before the head silhouette is right
+
