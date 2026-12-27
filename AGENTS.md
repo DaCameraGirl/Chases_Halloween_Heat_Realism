@@ -74,3 +74,19 @@ Read this before changing the repository.
   - The keyboard walkthrough completed all 5 missions (288 m, 48.5 s, no stuck legs).
   - The pursuit check covered reaching Chase around buildings, the Safehouse immunity, and the fail and restart reset.
 - Not yet verified with a physical controller. Gamepad support is code-level only.
+
+## Production checkpoint (2026-12-27 handoff)
+- Last gameplay build: `2f6a63c` (v1.2, PRs #22 and #23), verified live. The handoff docs PR merges on top of it, with docs only.
+- Read `HALLOWEEN-HEAT-HANDOFF.md` for the architecture, commands, rollback and continuation steps.
+- Backups are in `C:\Users\enter\HalloweenHeat_Backups\<date>\` with `SHA256SUMS.txt`. Evidence is in `C:\Users\enter\HalloweenHeat_Evidence`.
+- The Chase sculpt is now AGY's work. Coordinate only through `docs/CHARACTER_INTERFACE.md` and GLB_FACTORY issue #32.
+  - Keep the current playable character until Angela visually approves the new likeness and integration tests pass.
+- Official attribution: Angela Hudson Nelson, Founder & Creator, DaCameraGirl Studios, https://dacameragirlstudios.com. Add the studio QR code only once that site is publicly live and verified.
+- Remaining work:
+  - Physical controller acceptance.
+  - Chase GLB integration.
+  - Hostname via HP-08 (CheetahCloud-CICD PR #49).
+  - Windows installer.
+  - Android packaging.
+  - Future iOS packaging.
+  - Branding and QR code.
