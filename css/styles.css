@@ -533,3 +533,14 @@ code {
   .settings-grid label { grid-template-columns: 1fr 1fr 44px; font-size: 14px; }
   #hud .notes, #hud .pipeline, #hud .brand p { display: none; }
 }
+
+/* Compact HUD on laptop-height screens so the scene stays visible. */
+@media (max-height: 860px) {
+  #hud .panel { padding: 10px 12px; }
+  #hud .brand h1 { font-size: 28px; }
+  #hud .brand p, #hud .pipeline { display: none; }
+  #hud .notes ul { display: none; }
+  #hud .status { max-width: 250px; justify-self: end; }
+  #hud .stats-grid dd { font-size: 13px; }
+  #gpsMinimap { top: 130px; width: 130px; height: 130px; }
+}

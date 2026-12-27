@@ -27,14 +27,17 @@ renderer.shadowMap.enabled = gfx.shadows;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x070b13);
-scene.fog = new THREE.FogExp2(0x0b1220, 0.0072);
+scene.background = new THREE.Color(0x111a2b);
+scene.fog = new THREE.FogExp2(0x1b2538, 0.0068);
 
 // Scene Global Lighting Setup
-scene.add(new THREE.AmbientLight(0xa8b9ec, 1.72));
-scene.add(new THREE.HemisphereLight(0x9ab8ff, 0x254028, 1.08));
+// Low/Medium drop most point lights for performance, so they get stronger
+// ambient moonlight to keep the night readable.
+const ambientLight = new THREE.AmbientLight(0xa8b9ec, gfx.lampLights ? 2.4 : 3.4);
+const hemiLight = new THREE.HemisphereLight(0xa9c4ff, 0x4a6648, gfx.lampLights ? 1.8 : 2.4);
+scene.add(ambientLight, hemiLight);
 
-const moonLight = new THREE.DirectionalLight(0xdbe7ff, 2.35);
+const moonLight = new THREE.DirectionalLight(0xdbe7ff, 3.6);
 moonLight.position.set(-20, 34, -18);
 moonLight.castShadow = gfx.shadows;
 moonLight.shadow.mapSize.width = gfx.shadowMapSize;
@@ -278,11 +281,12 @@ const state = {
   menu: "title",
   menuStack: []
 };
+const BASE_EXPOSURE = 1.6;
 
 // Player settings (persisted separately from saves).
 const SETTINGS_KEY = "hh.settings";
 const settings = Object.assign(
-  { master: 80, music: 60, sfx: 85, camSensitivity: 100, invertY: false, reduceFlashes: false, showTouch: matchMedia("(pointer: coarse)").matches },
+  { master: 80, music: 60, sfx: 85, brightness: 120, camSensitivity: 100, invertY: false, reduceFlashes: false, showTouch: matchMedia("(pointer: coarse)").matches },
   (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch { return {}; } })()
 );
 function persistSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* ignore */ } }
@@ -751,6 +755,17 @@ function throwCandyBomb() {
   camera.getWorldDirection(direction);
   direction.y = Math.max(direction.y, -0.12);
   direction.normalize();
+  // Aim assist: throws within 45 degrees of a nearby No-Face home in on him.
+  if (noFace) {
+    const toEnemy = noFace.group.position.clone().add(new THREE.Vector3(0, 1.6, 0)).sub(spawnPos);
+    const dist = toEnemy.length();
+    toEnemy.normalize();
+    if (dist < 14 && direction.dot(toEnemy) > Math.cos(Math.PI / 4)) {
+      direction.copy(toEnemy);
+      direction.y += 0.08 + dist * 0.012; // slight lob for arc
+      direction.normalize();
+    }
+  }
 
   const speed = state.upgrades.stickyEggs ? 20.0 : 13.8;
   const velocity = direction.multiplyScalar(speed);
@@ -1452,7 +1467,9 @@ function updateNoFaceAI(dt) {
   // Hit registry
   if (distance < 1.65 && clock.elapsedTime - state.lastDamageTime > 0.9 && !state.ended) {
     state.lastDamageTime = clock.elapsedTime;
-    state.health = Math.max(0, state.health - 13);
+    // Panic (max fear) makes hits hurt more instead of ending the run outright.
+    const panicked = state.fear >= 100;
+    state.health = Math.max(0, state.health - (panicked ? 20 : 13));
     const fearGain = state.costumeIndex !== 0 ? 8 : 14;
     state.fear = Math.min(100, state.fear + fearGain);
     state.screamerTimer = 0.85; // Screamer glitch overlay!
@@ -1460,7 +1477,8 @@ function updateNoFaceAI(dt) {
     soundFail();
     refreshHUD();
 
-    if (state.health <= 0 || state.fear >= 100) {
+    if (panicked) showToast("Chase is panicking. Get under a streetlamp!");
+    if (state.health <= 0) {
       failMission("No-Face caught up to Chase.");
     }
   }
@@ -1494,8 +1512,8 @@ function triggerLightning() {
 
   setTimeout(() => {
     if (hud.flash) hud.flash.style.background = "rgba(198, 227, 255, 0)";
-    scene.background.set(0x070b13);
-    scene.fog.color.set(0x0b1220);
+    scene.background.set(0x111a2b);
+    scene.fog.color.set(0x1b2538);
     
     // Flickering reboot lamps
     let count = 0;
@@ -2361,6 +2379,11 @@ if (new URLSearchParams(location.search).has("dev")) {
       return true;
     },
     current: () => currentMissionZone()?.type ?? null,
+    // Camera steering for automated walkthroughs (equivalent to mouse look).
+    setYaw: (y) => { input.yaw = y; },
+    noFacePos: () => noFace ? [noFace.group.position.x, noFace.group.position.z] : null,
+    solids: () => world.solids.filter(s => s.minX !== undefined).map(s => [s.minX, s.maxX, s.minZ, s.maxZ]),
+    target: () => { const z = currentMissionZone(); return z ? { type: z.type, x: z.ring.position.x, z: z.ring.position.z, r: z.radius } : null; },
     renderInfo: () => { let lights = 0, meshes = 0, transparent = 0; scene.traverse(o => { if (o.isLight) lights++; if (o.isMesh) { meshes++; if (o.material?.transparent) transparent++; } }); return { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geoms: renderer.info.memory.geometries, tex: renderer.info.memory.textures, programs: renderer.info.programs?.length, lights, meshes, transparent }; }
   };
 }
@@ -2598,6 +2621,9 @@ bindRange("volMaster", "master", applyAudioSettings);
 bindRange("volMusic", "music", applyAudioSettings);
 bindRange("volSfx", "sfx", () => { applyAudioSettings(); soundPickup(); });
 bindRange("camSensitivity", "camSensitivity");
+function applyBrightness() { renderer.toneMappingExposure = BASE_EXPOSURE * (settings.brightness / 100); }
+bindRange("brightness", "brightness", applyBrightness);
+applyBrightness();
 function bindCheck(id, key, apply) {
   const el = document.getElementById(id);
   if (!el) return;
@@ -2723,6 +2749,6 @@ function pollGamepad() {
   if (edge(4)) toggleVehicleDriving();
 }
 
-openTitle();
+if (new URLSearchParams(location.search).has("autostart") && new URLSearchParams(location.search).has("dev")) { resetGame(); closeMenus(); } else openTitle();
 // Start the loop last so every module-level binding above is initialised.
 tick();
