@@ -120,6 +120,8 @@ check(await page.evaluate(() => __hh.state.mission) === "costume", "New Game sta
 const au = await page.evaluate(() => __hh.audioState());
 check(au.attached && ["music", "ambience", "sfx", "master"].every(b => au.buses.includes(b)), "audio engine attached with music/ambience/sfx buses");
 
+check(await page.evaluate(() => __hh.cityKit()), "Blender city kit loaded (vehicles, buildings, props, textures)");
+
 // Connectivity: every mission destination is reachable from spawn on foot (r 0.5) and by car (r 1.2).
 const reach = await page.evaluate(() => {
   const res = {};
