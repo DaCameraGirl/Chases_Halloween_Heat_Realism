@@ -3,3 +3,6 @@ assets/models/reference/*
 !assets/models/reference/README.md
 *.private.*
 private/
+
+node_modules/
+tests/smoke.png

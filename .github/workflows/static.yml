@@ -1,4 +1,4 @@
-﻿name: Deploy static content to Pages
+name: Deploy static content to Pages
 
 on:
   push:
@@ -30,7 +30,7 @@ jobs:
           mkdir _site
           rsync -a ./ _site/ --exclude '.git' --exclude '.github' --exclude '_site' \
             --exclude 'assets/models/reference/' --exclude 'assets/models/source/' \
-            --exclude '*.jpeg' --exclude '*.jpg' --exclude '*.PNG' --exclude 'private/'
+            --exclude '*.jpeg' --exclude '*.jpg' --exclude '*.PNG' --exclude '*.png' --exclude '*.JPG' --exclude '*.JPEG' --exclude '*.heic' --exclude '*.HEIC' --exclude 'private/' --exclude 'tests/' --exclude 'node_modules/'
           if find _site -iname 'IMG_*' | grep -q .; then echo 'Private image leaked'; exit 1; fi
       - name: Stamp release version into module URLs (cache busting)
         run: |

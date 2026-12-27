@@ -823,9 +823,11 @@ function createAnimationController(model, clips, config) {
     mixer,
     actions,
     /** speed: ground speed in world units per second. */
-    updateAnimation(dt, { speed = 0, driving = false } = {}) {
+    updateAnimation(dt, { speed = 0, driving = false, turning = null } = {}) {
       if (!oneShot) {
         if (driving || speed < 0.05) {
+          // TurnLeft/TurnRight rotate the Root bone 90 degrees; gameplay already
+          // rotates the character, so in-place turns stay on Idle.
           fadeTo("Idle");
           if (current) current.timeScale = 1;
         } else {
