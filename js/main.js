@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { createWorld } from "./world.js?v=1.1.1";
+import { GRAPHICS_PRESETS, getGraphicsPresetName, setGraphicsPresetName } from "./graphics.js?v=1.1.1";
 import { createChaseCharacter, applyChaseCostume, createNoFaceCharacter, costumeStyles } from "./character.js?v=1.1.1";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
@@ -7,13 +8,15 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 
 const canvas = document.getElementById("scene");
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+const graphicsPresetName = getGraphicsPresetName();
+const gfx = GRAPHICS_PRESETS[graphicsPresetName];
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: gfx.antialias, powerPreference: "high-performance" });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, gfx.pixelRatio));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.32;
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = gfx.shadows;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
 const scene = new THREE.Scene();
@@ -26,9 +29,9 @@ scene.add(new THREE.HemisphereLight(0x9ab8ff, 0x254028, 1.08));
 
 const moonLight = new THREE.DirectionalLight(0xdbe7ff, 2.35);
 moonLight.position.set(-20, 34, -18);
-moonLight.castShadow = true;
-moonLight.shadow.mapSize.width = 1024;
-moonLight.shadow.mapSize.height = 1024;
+moonLight.castShadow = gfx.shadows;
+moonLight.shadow.mapSize.width = gfx.shadowMapSize;
+moonLight.shadow.mapSize.height = gfx.shadowMapSize;
 moonLight.shadow.camera.near = 0.5;
 moonLight.shadow.camera.far = 80;
 const dShadow = 45;
@@ -54,12 +57,46 @@ const chase = await createChaseCharacter(scene);
 const noFace = createNoFaceCharacter(scene);
 
 // Configure shadow casting recursively for all meshes
+// Only opaque, lit meshes cast shadows; light cones, glows and particles don't.
 scene.traverse(node => {
-  if (node.isMesh) {
-    node.castShadow = true;
-    node.receiveShadow = true;
-  }
+  if (!node.isMesh) return;
+  const mats = Array.isArray(node.material) ? node.material : [node.material];
+  const opaqueLit = mats.every(mt => mt && !mt.transparent && !mt.isMeshBasicMaterial);
+  node.castShadow = gfx.shadows && opaqueLit;
+  node.receiveShadow = gfx.shadows && opaqueLit;
 });
+// Point-light cube shadows re-render the scene 6x per lamp per frame; the moon
+// provides the scene's shadows instead.
+for (const lamp of world.lamps) lamp.light.castShadow = false;
+
+// On integrated GPUs every point light is evaluated per pixel on every lit
+// surface. Low/Medium replace lamp point lights with additive light-pool
+// decals (one shared texture), keeping the sodium-pool look at a fraction of
+// the cost. High keeps real dynamic lamp lights.
+if (!gfx.lampLights) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, "rgba(255,170,100,0.85)");
+  grad.addColorStop(0.45, "rgba(255,140,70,0.35)");
+  grad.addColorStop(1, "rgba(255,120,50,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  const poolTex = new THREE.CanvasTexture(c);
+  poolTex.colorSpace = THREE.SRGBColorSpace;
+  const poolGeo = new THREE.PlaneGeometry(9, 9);
+  for (const lamp of world.lamps) {
+    lamp.light.parent?.remove(lamp.light);
+    const mat = new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true });
+    const pool = new THREE.Mesh(poolGeo, mat);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(lamp.x + 0.9, 0.04, lamp.z);
+    pool.renderOrder = 1;
+    scene.add(pool);
+    lamp.pool = pool;
+  }
+}
 
 // POST PROCESSING EFFECT COMPOSER SETUP
 const renderPass = new RenderPass(scene, camera);
@@ -112,6 +149,7 @@ const glitchPass = new ShaderPass(HorrorGlitchShader);
 const composer = new EffectComposer(renderer);
 composer.addPass(renderPass);
 composer.addPass(bloomPass);
+bloomPass.enabled = gfx.bloom;
 composer.addPass(glitchPass);
 
 window.addEventListener("resize", () => {
@@ -2205,4 +2243,16 @@ if (new URLSearchParams(location.search).has("dev")) {
     },
     current: () => currentMissionZone()?.type ?? null
   };
+}
+
+// Graphics quality selector (persists and reloads to rebuild the renderer).
+const graphicsSelect = document.getElementById("graphicsQuality");
+if (graphicsSelect) {
+  graphicsSelect.value = graphicsPresetName;
+  graphicsSelect.addEventListener("change", () => {
+    setGraphicsPresetName(graphicsSelect.value);
+    const url = new URL(location.href);
+    url.searchParams.delete("quality");
+    location.replace(url.toString());
+  });
 }
