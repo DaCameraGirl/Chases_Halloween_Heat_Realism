@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { createWorld } from "./world.js?v=1.1.1";
+import { SolidIndex, moveCircle, segmentHit, NavGrid } from "./physics.js?v=1.1.1";
 import { loadCityAssets } from "./cityAssets.js?v=1.1.1";
 import { GRAPHICS_PRESETS, getGraphicsPresetName, setGraphicsPresetName } from "./graphics.js?v=1.1.1";
 import { writeSave, readSave, hasSave } from "./save.js?v=1.1.1";
@@ -316,7 +317,7 @@ const BASE_EXPOSURE = 1.6;
 // Player settings (persisted separately from saves).
 const SETTINGS_KEY = "hh.settings";
 const settings = Object.assign(
-  { master: 80, music: 60, ambience: 70, sfx: 85, brightness: 130, camSensitivity: 100, invertY: false, reduceFlashes: false, showTouch: matchMedia("(pointer: coarse)").matches },
+  { master: 80, music: 60, ambience: 70, sfx: 85, brightness: 130, camSensitivity: 100, camDistance: 4.6, invertY: false, reduceFlashes: false, showTouch: matchMedia("(pointer: coarse)").matches },
   (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {}; } catch { return {}; } })()
 );
 function persistSettings() { try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch { /* ignore */ } }
@@ -338,6 +339,22 @@ const input = {
 const clock = new THREE.Clock();
 const move = new THREE.Vector3();
 const lookTarget = new THREE.Vector3();
+
+// ---- Collision / navigation (js/physics.js). The controller is independent of the visual mesh.
+const CHASE_RADIUS = 0.42;
+const NOFACE_RADIUS = 0.5;
+let _solidIndex = null, _solidCount = -1, _nav = null, _navCount = -1;
+function solidIndex() {
+  if (!_solidIndex || world.solids.length !== _solidCount) { _solidIndex = new SolidIndex(world.solids); _solidCount = world.solids.length; }
+  return _solidIndex;
+}
+function navGrid() {
+  if (!_nav || world.solids.length !== _navCount) { _nav = new NavGrid(world.solids, { agentRadius: 0.45 }); _navCount = world.solids.length; }
+  return _nav;
+}
+// Camera state: smoothed distance, last manual input time (for auto-recentre).
+const cam = { cur: 4.6, lastInput: -10, init: false };
+function markCameraInput() { cam.lastInput = clock.elapsedTime; }
 
 // Active gameplay object arrays
 const activeBombs = [];
@@ -675,7 +692,7 @@ function refreshHUD() {
   if (hud.staminaBar) hud.staminaBar.style.width = `${state.stamina}%`;
 
   if (hud.cashValue) hud.cashValue.textContent = `$${state.cash}`;
-  if (hud.candyValue) hud.candyValue.textContent = `${state.candy} / 6`;
+  if (hud.candyValue) hud.candyValue.textContent = `Candy ${state.candy}/6`;
   if (hud.eggValue) {
     if (state.activeWeapon === "bomb") {
       hud.eggValue.textContent = `${state.eggs} Bombs`;
@@ -743,6 +760,11 @@ function resetGame() {
   if (noFace) {
     noFace.group.position.set(30, 0, -25);
   }
+  state.nfPath = null; state.nfRepath = 0; state.nfLastSeen = null; state.noFaceLostTimer = 0; state.pursuit = "hunting";
+  enemyVelocity.set(0, 0, 0);
+  state.guidePath = null; state.guideTimer = 0;
+  chase.currentSpeed = 0; chase.blockedTime = 0; chase.seated = false;
+  resetCamera();
 
   // Reset cars
   world.cars.forEach(car => {
@@ -1011,7 +1033,7 @@ function updatePhysics(dt) {
         if (distToNoFace < hitRadius) {
           state.hits += 1;
           state.cash += state.hits % 3 === 0 ? 90 : 20;
-          state.noFaceStunTimer = state.upgrades.ward ? 3.6 : 2.2;
+          state.noFaceStunTimer = state.upgrades.ward ? 3.6 : 2.2; state.noFaceRecoil = false;
           enemyVelocity.copy(new THREE.Vector3(
             noFace.group.position.x - chase.group.position.x,
             0,
@@ -1148,38 +1170,19 @@ function applyMovement(dt) {
       const sprintBonus = state.upgrades.sprintBoost ? 3.2 : 2.0;
       const speed = sprinting ? baseSpeed + sprintBonus : baseSpeed;
 
-      const moveStep = speed * dt;
-      const targetX = chase.group.position.x + move.x * moveStep;
-      const targetZ = chase.group.position.z + move.z * moveStep;
-
-      let collideX = false;
-      let collideZ = false;
-
-      const r = 0.55;
-      for (const solid of world.solids) {
-        if (solid.minX === undefined || solid.minZ === undefined) continue;
-        
-        if (targetX + r >= solid.minX && targetX - r <= solid.maxX &&
-            chase.group.position.z + r >= solid.minZ && chase.group.position.z - r <= solid.maxZ) {
-          collideX = true;
-        }
-        if (chase.group.position.x + r >= solid.minX && chase.group.position.x - r <= solid.maxX &&
-            targetZ + r >= solid.minZ && targetZ - r <= solid.maxZ) {
-          collideZ = true;
-        }
-      }
-
-      if (!collideX) {
-        chase.group.position.x = THREE.MathUtils.clamp(targetX, -48, 48);
-      }
-      if (!collideZ) {
-        chase.group.position.z = THREE.MathUtils.clamp(targetZ, -48, 48);
-      }
-
-      chase.group.rotation.y = Math.atan2(move.x, move.z);
+      const want = speed * dt;
+      const res = moveCircle(chase.group.position, move.x * want, move.z * want, CHASE_RADIUS, solidIndex());
+      const moveStep = Math.hypot(res.x, res.z);
+      // Face the travel direction (input direction if fully blocked) with a quick, smooth turn.
+      const fx = moveStep > want * 0.25 ? res.x : move.x, fz = moveStep > want * 0.25 ? res.z : move.z;
+      let dyaw = Math.atan2(fx, fz) - chase.group.rotation.y;
+      dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
+      chase.group.rotation.y += dyaw * Math.min(1, dt * 16);
       // Skeletal locomotion clips handle the stride; keep feet on the ground.
-      chase.group.position.y = chase.hasAnimations ? 0 : Math.abs(Math.sin(clock.elapsedTime * (sprinting ? 12 : 8.5))) * 0.12;
-      chase.currentSpeed = (collideX && collideZ) ? 0 : speed;
+      chase.group.position.y = chase.hasAnimations ? 0 : Math.abs(Math.sin(clock.elapsedTime * (sprinting ? 12 : 8.5))) * 0.12 * Math.min(1, moveStep / want);
+      // Animation follows the speed actually achieved, so blocked input does not run in place.
+      chase.currentSpeed = moveStep / Math.max(dt, 1e-4);
+      chase.blockedTime = moveStep < want * 0.2 ? (chase.blockedTime || 0) + dt : 0;
 
       chase.strideDist = (chase.strideDist || 0) + moveStep;
       const stride = sprinting ? 1.9 : 1.45;
@@ -1199,6 +1202,7 @@ function applyMovement(dt) {
     } else {
       chase.group.position.y = 0;
       chase.currentSpeed = 0;
+      moveCircle(chase.group.position, 0, 0, CHASE_RADIUS, solidIndex()); // pushed out if a car parks into him
       if (input.turn !== 0) {
         chase.group.rotation.y += input.turn * dt * 1.9;
         chase.turning = input.turn > 0 ? "TurnLeft" : "TurnRight";
@@ -1290,10 +1294,26 @@ function updateInteractionPrompt() {
 
   const { zone, distance } = nearestZone();
   const threshold = zone ? zone.radius + 1.1 : Infinity;
+  const keyEl = document.getElementById("promptKey");
   if (!zone || distance > threshold) {
+    // Vehicle prompts
+    let carNear = null;
+    if (!state.driving) {
+      for (const car of world.cars) {
+        if (car.type === "traffic") continue;
+        if (car.group.position.distanceTo(chase.group.position) < 3.2) { carNear = car; break; }
+      }
+    }
+    if (state.driving || carNear) {
+      if (keyEl) keyEl.textContent = "F";
+      if (hud.promptText) hud.promptText.textContent = state.driving ? (Math.abs(state.activeCar?.speed || 0) > 2 ? "Slow down to get out" : "Get out of the car") : "Get in the car";
+      if (hud.promptCard) hud.promptCard.classList.add("show");
+      return;
+    }
     if (hud.promptCard) hud.promptCard.classList.remove("show");
     return;
   }
+  if (keyEl) keyEl.textContent = "E";
 
   let text = "Press E to interact.";
   if (zone.type === "safehouse") {
@@ -1303,7 +1323,7 @@ function updateInteractionPrompt() {
   } else if (zone.type === "costume") {
     text = state.mission === "costume" ? "Press [E] to disguise Chase at Costume Crypt." : "Press [E] to change costume fits.";
   } else if (zone.type === "garage") {
-    text = "Press [E] to tune hijacked cars in the Tuner Shop.";
+    text = state.mission === "garage" && !state.story.keys ? "Press [E] to hotwire the hearse and take its keys." : "Press [E] to tune hijacked cars in the Tuner Shop.";
   } else if (zone.type === "ward") {
     text = state.mission === "ward" ? "Press [E] to take ward sigil." : (state.upgrades.ward ? "Ward active. Stuns last longer." : "Press [E] to buy Ward Sigil for $300.");
   } else if (zone.type === "beacon") {
@@ -1312,7 +1332,7 @@ function updateInteractionPrompt() {
     text = "Press [E] to throw 1 candy in cauldron and brew mutations.";
   }
 
-  if (hud.promptText) hud.promptText.textContent = text;
+  if (hud.promptText) hud.promptText.textContent = text.replace(/^Press \[?E\]? to /, "").replace(/^./, c => c.toUpperCase());
   if (hud.promptCard) hud.promptCard.classList.add("show");
 }
 
@@ -1404,7 +1424,7 @@ function interactWithZone(zone) {
     if (!state.carUpgrades.nitro) {
       state.cash -= 120;
       state.carUpgrades.nitro = true;
-      showToast("🚗 Tuner Shop: Nitrous Boost installed! (Hold Shift in car)");
+      showToast("ðŸš— Tuner Shop: Nitrous Boost installed! (Hold Shift in car)");
       soundUpgrade();
     } else if (state.carUpgrades.engine < 3) {
       if (state.cash < 180) {
@@ -1413,7 +1433,7 @@ function interactWithZone(zone) {
       }
       state.cash -= 180;
       state.carUpgrades.engine++;
-      showToast(`🚗 Tuner Shop: Engine Stage ${state.carUpgrades.engine} tuned!`);
+      showToast(`ðŸš— Tuner Shop: Engine Stage ${state.carUpgrades.engine} tuned!`);
       soundUpgrade();
     } else if (state.carUpgrades.underglow === "none") {
       state.cash -= 120;
@@ -1422,7 +1442,7 @@ function interactWithZone(zone) {
         car.underglow.color.setHex(0x55ff00);
         car.underglow.intensity = 3.8;
       });
-      showToast("🚗 Tuner Shop: Neon Underglow activated!");
+      showToast("ðŸš— Tuner Shop: Neon Underglow activated!");
       soundUpgrade();
     } else {
       showToast("All vehicle upgrades fully unlocked!");
@@ -1501,7 +1521,9 @@ function updateNoFaceAI(dt) {
 
   if (state.noFaceStunTimer > 0) {
     state.noFaceStunTimer -= dt;
-    noFace.group.position.addScaledVector(enemyVelocity, dt);
+    state.pursuit = state.noFaceRecoil ? "close" : "stunned";
+    if (state.noFaceStunTimer <= 0) state.noFaceRecoil = false;
+    moveCircle(noFace.group.position, enemyVelocity.x * dt, enemyVelocity.z * dt, NOFACE_RADIUS, solidIndex());
     enemyVelocity.multiplyScalar(Math.exp(-5 * dt));
     
     // Shake stunned model
@@ -1521,31 +1543,59 @@ function updateNoFaceAI(dt) {
   }
   const slow = 1 - lampInfluence * 0.18;
 
+  // Escape opportunity: inside the Safehouse, or far enough away and out of sight, No-Face loses the trail.
+  const p = noFace.group.position, cp = chase.group.position;
+  const safeZone = world.zones.find(z => z.type === "safehouse");
+  const inSafehouse = safeZone && Math.hypot(cp.x - safeZone.ring.position.x, cp.z - safeZone.ring.position.z) < safeZone.radius + 1.5;
+  const sees = navGrid().lineFree(p.x, p.z, cp.x, cp.z);
+  // Breaking line of sight at range lets Chase shake him off for a while; he picks the scent up again later.
+  if (!sees && distance > 22 && state.nfLastSeen) state.noFaceLostTimer = (state.noFaceLostTimer || 0) + dt; else if (sees && distance < 30) state.noFaceLostTimer = 0;
+  if (state.noFaceLostTimer > 14) { state.noFaceLostTimer = 0; state.nfLastSeen = null; }
+  state.pursuit = inSafehouse ? "safe" : state.noFaceLostTimer > 4 ? "lost" : distance < 9 ? "close" : sees ? "hunting" : "searching";
   if (distance > 1.1) {
-    const moveVec = new THREE.Vector3(toPlayer.x, 0, toPlayer.z).normalize();
-    noFace.group.position.addScaledVector(moveVec, stalkSpeed * slow * dt);
-    noFace.group.rotation.y = Math.atan2(moveVec.x, moveVec.z);
+    state.nfRepath = (state.nfRepath || 0) - dt;
+    let tx = cp.x, tz = cp.z;
+    if (inSafehouse) {
+      // Wander back toward his last search point instead of homing in.
+      tx = state.nfLastSeen?.[0] ?? p.x; tz = state.nfLastSeen?.[1] ?? p.z;
+    } else if (sees) {
+      state.nfLastSeen = [cp.x, cp.z]; state.nfPath = null;
+    } else {
+      if (!state.nfPath || state.nfRepath <= 0) { state.nfPath = navGrid().path(p.x, p.z, cp.x, cp.z); state.nfRepath = 0.5; }
+      const path = state.nfPath;
+      while (path && path.length > 1 && Math.hypot(path[0][0] - p.x, path[0][1] - p.z) < 0.7) path.shift();
+      if (path && path.length) { tx = path[0][0]; tz = path[0][1]; }
+    }
+    const dx = tx - p.x, dz = tz - p.z, dl = Math.hypot(dx, dz);
+    if (dl > 0.3) {
+      const sp = stalkSpeed * slow * (state.pursuit === "lost" || inSafehouse ? 0.45 : 1) * dt;
+      const r = moveCircle(p, dx / dl * sp, dz / dl * sp, NOFACE_RADIUS, solidIndex());
+      if (Math.hypot(r.x, r.z) < sp * 0.15) state.nfRepath = 0; // stuck: replan right away
+      noFace.group.rotation.y = Math.atan2(dx, dz);
+    }
+    const moveVec = new THREE.Vector3(dx, 0, dz);
     noFace.group.position.y = Math.abs(Math.sin(clock.elapsedTime * 6.5)) * 0.08;
   }
 
   // A moving car protects Chase; ramming No-Face at speed stuns him.
   const carSpeed = state.driving && state.activeCar ? Math.abs(state.activeCar.speed) : 0;
   if (carSpeed > 5 && distance < 2.4 && !state.ended) {
-    state.noFaceStunTimer = 2.5;
+    state.noFaceStunTimer = 2.5; state.noFaceRecoil = false;
     state.activeCar.speed *= 0.45;
-    noFace.group.position.addScaledVector(new THREE.Vector3(-toPlayer.x, 0, -toPlayer.z).normalize(), 3);
+    { const k = new THREE.Vector3(-toPlayer.x, 0, -toPlayer.z).normalize(); moveCircle(noFace.group.position, k.x * 3, k.z * 3, NOFACE_RADIUS, solidIndex()); }
     audio.impact(0.8); soundHit();
     showToast("Rammed No-Face!");
     return;
   }
   // Hit registry
-  if (distance < 1.65 && carSpeed < 2 && clock.elapsedTime - state.lastDamageTime > 1.6 && !state.ended) {
+  if (distance < 1.65 && carSpeed < 2 && !inSafehouse && clock.elapsedTime - state.lastDamageTime > 2.2 && !state.ended) {
     state.lastDamageTime = clock.elapsedTime;
     // Panic (max fear) makes hits hurt more instead of ending the run outright.
     const panicked = state.fear >= 100;
     state.health = Math.max(0, state.health - (panicked ? 17 : 12));
     // Knock No-Face back after a swipe so one contact cannot chain into a death.
-    noFace.group.position.addScaledVector(new THREE.Vector3(-toPlayer.x, 0, -toPlayer.z).normalize(), 2.6);
+    // Recoil: he staggers back for a moment, giving Chase a window to run.
+    { const k = new THREE.Vector3(-toPlayer.x, 0, -toPlayer.z).normalize(); enemyVelocity.set(k.x * 6, 0, k.z * 6); state.noFaceStunTimer = Math.max(state.noFaceStunTimer, 1.0); state.noFaceRecoil = true; }
     const fearGain = state.costumeIndex !== 0 ? 8 : 14;
     state.fear = Math.min(100, state.fear + fearGain);
     state.screamerTimer = 0.85; // Screamer glitch overlay!
@@ -1571,13 +1621,19 @@ function triggerLightning() {
 
   // Slasher Teleport AI
   if (noFace && !state.ended && Math.random() < 0.62) {
-    const randomTree = world.trees[Math.floor(Math.random() * world.trees.length)];
+    // Fair ambush: only reappear at a tree 18-40 m away, never on top of Chase.
+    const cp = chase.group.position;
+    const fair = world.trees.filter(t => { const d = Math.hypot(t.position.x - cp.x, t.position.z - cp.z); return d > 18 && d < 40; });
+    const randomTree = fair[Math.floor(Math.random() * fair.length)];
     if (randomTree) {
       noFace.group.position.copy(randomTree.position).add(new THREE.Vector3(
         (Math.random() - 0.5) * 2.2,
         0,
         (Math.random() - 0.5) * 2.2
       ));
+      noFace.group.position.y = 0;
+      moveCircle(noFace.group.position, 0, 0, NOFACE_RADIUS, solidIndex());
+      state.nfPath = null; state.nfRepath = 0;
       showToast("No-Face vanished in the lightning flash!");
     }
   }
@@ -1651,42 +1707,192 @@ function cameraObstructionT(from, to) {
   return best;
 }
 
-function updateCamera(dt) {
-  const focus = chase.group.position.clone().add(
-    state.reviewMode ? new THREE.Vector3(0, 1.98, 0) : new THREE.Vector3(0, 1.8, 0)
-  );
-  
-  const radius = state.reviewMode ? 4.7 : 11.5;
-  const verticalSwing = state.reviewMode ? 1.8 : 1.6;
-
-  const shake = (!settings.reduceFlashes && !state.ended && state.fear > 65) ? (state.fear / 100) * 0.15 : 0;
-  const shakeVec = new THREE.Vector3(
-    (Math.random() - 0.5) * shake,
-    (Math.random() - 0.5) * shake,
-    (Math.random() - 0.5) * shake
-  );
-
-  const offset = new THREE.Vector3(
-    Math.sin(input.yaw) * radius,
-    Math.sin(input.pitch) * verticalSwing,
-    Math.cos(input.yaw) * radius
-  );
-
-  const ideal = focus.clone().add(offset).add(shakeVec);
-  // Camera collision: pull in along the focus->camera ray before solids
-  // (buildings, lamp posts, walls) and keep above the ground.
-  const hitT = cameraObstructionT(focus, ideal);
-  if (hitT < 1) {
-    ideal.lerpVectors(focus, ideal, Math.max(0.12, hitT - 0.04));
-    // Snap inward immediately so the lens never travels through geometry;
-    // ease back out when the obstruction clears.
-    if (camera.position.distanceToSquared(focus) > ideal.distanceToSquared(focus)) camera.position.copy(ideal);
+// ---- Route guidance: A* route to the current objective, ground breadcrumbs, HUD arrow and minimap.
+const guideCrumbs = [];
+const guideBeam = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.35, 0.6, 40, 16, 1, true),
+  new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide })
+);
+guideBeam.position.y = 20; guideBeam.renderOrder = 2; scene.add(guideBeam);
+{
+  const g = new THREE.CircleGeometry(0.16, 14); g.rotateX(-Math.PI / 2);
+  const m = new THREE.MeshBasicMaterial({ color: 0xffa83a, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending });
+  for (let i = 0; i < 18; i++) { const c = new THREE.Mesh(g, m); c.visible = false; c.renderOrder = 2; scene.add(c); guideCrumbs.push(c); }
+}
+const guideEl = { arrow: document.getElementById("guideArrow"), dist: document.getElementById("guideDist"), pursuit: document.getElementById("pursuitState") };
+function updateGuidance(dt) {
+  const zone = currentMissionZone();
+  const cp = state.driving && state.activeCar ? state.activeCar.group.position : chase.group.position;
+  state.guideTimer = (state.guideTimer || 0) - dt;
+  if (!zone || state.ended || state.reviewMode) { state.guidePath = null; }
+  else if (state.guideTimer <= 0) {
+    state.guideTimer = 0.4;
+    state.guidePath = navGrid().path(cp.x, cp.z, zone.ring.position.x, zone.ring.position.z);
   }
-  ideal.y = Math.max(ideal.y, 0.45);
-  camera.position.lerp(ideal, 1 - Math.exp(-5.5 * dt));
-  camera.position.y = Math.max(camera.position.y, 0.4);
+  guideBeam.visible = !!zone && !state.ended;
+  if (zone) { guideBeam.position.x = zone.ring.position.x; guideBeam.position.z = zone.ring.position.z; guideBeam.material.opacity = 0.12 + Math.sin(clock.elapsedTime * 2.5) * 0.05; }
+  // Breadcrumbs every 1.8 m along the route
+  const path = state.guidePath; let k = 0;
+  if (path && settings.showGuide !== false) {
+    let px = cp.x, pz = cp.z, carry = 1.2;
+    for (const [qx, qz] of path) {
+      const L = Math.hypot(qx - px, qz - pz); let d = carry;
+      while (d < L && k < guideCrumbs.length) {
+        const c = guideCrumbs[k]; c.visible = true;
+        c.position.set(px + (qx - px) * d / L, 0.06, pz + (qz - pz) * d / L);
+        c.scale.setScalar(1 + 0.25 * Math.sin(clock.elapsedTime * 5 - k * 0.6));
+        k++; d += state.driving ? 3.2 : 1.8;
+      }
+      carry = d - L; px = qx; pz = qz;
+      if (k >= guideCrumbs.length) break;
+    }
+  }
+  for (; k < guideCrumbs.length; k++) guideCrumbs[k].visible = false;
+  // HUD direction arrow relative to the camera
+  if (guideEl.arrow) {
+    const next = path && path.length ? path[0] : zone ? [zone.ring.position.x, zone.ring.position.z] : null;
+    guideEl.arrow.parentElement.classList.toggle("hidden", !next);
+    if (next) {
+      const fx = -Math.sin(input.yaw), fz = -Math.cos(input.yaw), rx = Math.cos(input.yaw), rz = -Math.sin(input.yaw);
+      const dx = next[0] - cp.x, dz = next[1] - cp.z;
+      const ang = Math.atan2(dx * rx + dz * rz, dx * fx + dz * fz);
+      guideEl.arrow.style.transform = "rotate(" + ang.toFixed(3) + "rad)";
+      let total = 0, ax = cp.x, az = cp.z;
+      for (const [qx, qz] of (path || [[zone.ring.position.x, zone.ring.position.z]])) { total += Math.hypot(qx - ax, qz - az); ax = qx; az = qz; }
+      if (guideEl.dist) guideEl.dist.textContent = Math.round(total) + " m";
+    }
+  }
+  if (guideEl.pursuit) {
+    const label = { safe: "Safe", lost: "Lost him", close: "Close!", hunting: "Hunted", searching: "Searching" }[state.pursuit || "hunting"];
+    const stunned = state.noFaceStunTimer > 0 && !state.noFaceRecoil;
+    guideEl.pursuit.textContent = stunned ? "Stunned" : label;
+    guideEl.pursuit.dataset.level = stunned ? "stun" : (state.pursuit || "hunting");
+  }
+}
+
+function drawMinimap() {
+  const canvasEl = document.getElementById("minimapCanvas");
+  if (!canvasEl) return;
+  const ctx = canvasEl.getContext("2d");
+  const w = canvasEl.width, h = canvasEl.height, R = w / 2;
+  const cp = state.driving && state.activeCar ? state.activeCar.group.position : chase.group.position;
+  const scale = R / 34; // ~34 m radius
+  const fx = -Math.sin(input.yaw), fz = -Math.cos(input.yaw), rx = Math.cos(input.yaw), rz = -Math.sin(input.yaw);
+  const P = (x, z) => { const dx = x - cp.x, dz = z - cp.z; return [R + (dx * rx + dz * rz) * scale, R - (dx * fx + dz * fz) * scale]; };
+  ctx.clearRect(0, 0, w, h);
+  ctx.save();
+  ctx.beginPath(); ctx.arc(R, R, R - 1, 0, Math.PI * 2); ctx.clip();
+  ctx.fillStyle = "rgba(22, 30, 24, 0.92)"; ctx.fillRect(0, 0, w, h);
+  // Roads
+  ctx.strokeStyle = "rgba(120, 124, 132, 0.85)"; ctx.lineCap = "butt";
+  for (const [x, z, sx, sz, rot] of (world.roadLayout || [])) {
+    const xl = sx >= sz, L = Math.max(sx, sz), W = Math.min(sx, sz), r = rot || 0;
+    const lx = xl ? L / 2 : 0, lz = xl ? 0 : L / 2;
+    const ex = lx * Math.cos(r) + lz * Math.sin(r), ez = -lx * Math.sin(r) + lz * Math.cos(r);
+    const [ax, ay] = P(x - ex, z - ez), [bx, by] = P(x + ex, z + ez);
+    ctx.lineWidth = W * scale; ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+  }
+  // Buildings and obstacles (static footprints)
+  ctx.fillStyle = "rgba(205, 190, 165, 0.78)";
+  for (const so of world.solids) {
+    if (so.car || so.minX === undefined || (so.maxY ?? 9) < 1.2) continue;
+    if (Math.abs((so.minX + so.maxX) / 2 - cp.x) > 50 || Math.abs((so.minZ + so.maxZ) / 2 - cp.z) > 50) continue;
+    const c = [P(so.minX, so.minZ), P(so.maxX, so.minZ), P(so.maxX, so.maxZ), P(so.minX, so.maxZ)];
+    ctx.beginPath(); ctx.moveTo(...c[0]); for (let i = 1; i < 4; i++) ctx.lineTo(...c[i]); ctx.closePath(); ctx.fill();
+  }
+  // Route
+  if (state.guidePath && state.guidePath.length) {
+    ctx.strokeStyle = "#ffae3b"; ctx.lineWidth = 3; ctx.setLineDash([6, 4]); ctx.lineJoin = "round";
+    ctx.beginPath(); ctx.moveTo(...P(cp.x, cp.z)); for (const [x, z] of state.guidePath) ctx.lineTo(...P(x, z)); ctx.stroke(); ctx.setLineDash([]);
+  }
+  // Parked cars
+  ctx.fillStyle = "#6fb6ff";
+  for (const car of world.cars) { if (car === state.activeCar) continue; const [x, y] = P(car.group.position.x, car.group.position.z); ctx.fillRect(x - 2.5, y - 2.5, 5, 5); }
+  // No-Face
+  if (noFace && !state.ended) {
+    const [x, y] = P(noFace.group.position.x, noFace.group.position.z);
+    ctx.fillStyle = "#ff3434"; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+  // Objective marker (clamped to the rim when off-map)
+  const zone = currentMissionZone();
+  if (zone) {
+    let [x, y] = P(zone.ring.position.x, zone.ring.position.z);
+    const d = Math.hypot(x - R, y - R);
+    if (d > R - 9) { x = R + (x - R) * (R - 9) / d; y = R + (y - R) * (R - 9) / d; }
+    ctx.fillStyle = "#ffcf3b"; ctx.strokeStyle = "#1a1206"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  // Player arrow (map is camera-up; arrow shows facing)
+  const yawRel = (state.driving && state.activeCar ? state.activeCar.angle : chase.group.rotation.y);
+  const hx = Math.sin(yawRel), hz = Math.cos(yawRel);
+  const sx = hx * rx + hz * rz, sy = -(hx * fx + hz * fz);
+  ctx.save(); ctx.translate(R, R); ctx.rotate(Math.atan2(sx, -sy));
+  ctx.fillStyle = "#ffffff"; ctx.strokeStyle = "#0b0b0b"; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(6, 6); ctx.lineTo(0, 3); ctx.lineTo(-6, 6); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
+  ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(R, R, R - 1, 0, Math.PI * 2); ctx.stroke();
+}
+
+function updateCamera(dt) {
+  const t = clock.elapsedTime;
+  const driving = state.driving && state.activeCar;
+  if (!cam.init) { cam.init = true; cam.cur = settings.camDistance; }
+  if (state.reviewMode) {
+    const focus = chase.group.position.clone().add(new THREE.Vector3(0, 1.98, 0));
+    camera.position.lerp(focus.clone().add(new THREE.Vector3(Math.sin(input.yaw) * 4.7, Math.sin(input.pitch) * 1.8, Math.cos(input.yaw) * 4.7)), 1 - Math.exp(-6 * dt));
+    camera.lookAt(focus);
+    return;
+  }
+  const idle = t - cam.lastInput > (driving ? 1.2 : 2.2);
+  let focus, dist, wantPitch = null;
+  if (driving) {
+    const car = state.activeCar;
+    // Driving camera trails the heading with a little look-ahead.
+    const fwd = new THREE.Vector3(Math.sin(car.angle), 0, Math.cos(car.angle));
+    focus = car.group.position.clone().add(new THREE.Vector3(0, 1.5, 0)).addScaledVector(fwd, THREE.MathUtils.clamp(car.speed * 0.12, -1, 2.5));
+    dist = 7.2 + Math.min(2, Math.abs(car.speed) * 0.08);
+    if (idle) {
+      const behind = car.angle + Math.PI * (car.speed < -1 ? 0 : 1);
+      let d = behind - input.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+      input.yaw += d * (1 - Math.exp(-3.2 * dt));
+      wantPitch = 0.24;
+    }
+  } else {
+    // Over-the-shoulder: focus sits slightly right of Chase's head.
+    const right = new THREE.Vector3(Math.cos(input.yaw), 0, -Math.sin(input.yaw));
+    focus = chase.group.position.clone().add(new THREE.Vector3(0, 1.62, 0)).addScaledVector(right, -0.42);
+    dist = settings.camDistance;
+    if (idle && (chase.currentSpeed || 0) > 1.2) {
+      const behind = chase.group.rotation.y + Math.PI;
+      let d = behind - input.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+      if (Math.abs(d) < 2.6) input.yaw += d * (1 - Math.exp(-1.1 * dt)); // don't spin round when he runs at the camera
+      wantPitch = 0.2;
+    }
+  }
+  if (wantPitch !== null) input.pitch += (wantPitch - input.pitch) * (1 - Math.exp(-1.5 * dt));
+  const dir = new THREE.Vector3(Math.sin(input.yaw) * Math.cos(input.pitch), Math.sin(input.pitch) + 0.12, Math.cos(input.yaw) * Math.cos(input.pitch)).normalize();
+  // Collision: segment from focus to ideal camera against tall solids.
+  const ideal = focus.clone().addScaledVector(dir, dist);
+  const hitT = Math.min(segmentHit(focus.x, focus.y, focus.z, ideal.x, ideal.y, ideal.z, solidIndex(), 0.3), cameraObstructionT(focus, ideal));
+  const target = Math.max(1.1, dist * hitT - 0.15);
+  // Snap in fast when obstructed; ease back out slowly so it never sweeps across the scene.
+  cam.cur += (target - cam.cur) * (1 - Math.exp((target < cam.cur ? -22 : -2.2) * dt));
+  const pos = focus.clone().addScaledVector(dir, cam.cur);
+  if (cam.cur < 1.8) pos.y += (1.8 - cam.cur) * 0.55; // lift over his head when very close
+  pos.y = Math.max(pos.y, 0.45);
+  const shake = (!settings.reduceFlashes && !state.ended && state.fear > 65) ? (state.fear / 100) * 0.08 : 0;
+  pos.x += (Math.random() - 0.5) * shake; pos.y += (Math.random() - 0.5) * shake;
+  camera.position.lerp(pos, 1 - Math.exp(-20 * dt));
   lookTarget.copy(focus);
   camera.lookAt(lookTarget);
+}
+
+function resetCamera() {
+  input.yaw = chase.group.rotation.y + Math.PI; input.pitch = 0.2;
+  cam.cur = settings.camDistance; cam.lastInput = -10;
+  const focus = chase.group.position.clone().add(new THREE.Vector3(0, 1.62, 0));
+  camera.position.copy(focus).add(new THREE.Vector3(Math.sin(input.yaw), 0.3, Math.cos(input.yaw)).multiplyScalar(settings.camDistance));
 }
 
 function tick() {
@@ -1817,9 +2023,9 @@ function tick() {
     
     const distToNoFace = noFace ? mine.position.distanceTo(noFace.group.position) : 999;
     if (distToNoFace < 1.35) {
-      state.noFaceStunTimer = 4.0;
+      state.noFaceStunTimer = 4.0; state.noFaceRecoil = false;
       enemyVelocity.set(0, 0, 0);
-      showToast("🔮 Cauldron Gummy Web trapped No-Face!");
+      showToast("ðŸ”® Cauldron Gummy Web trapped No-Face!");
       soundHit();
       
       // Spawn pink splash particles
@@ -1909,73 +2115,8 @@ function tick() {
     glitchPass.uniforms.amount.value = 0.0;
   }
 
-  // Draw real-time GPS minimap on canvas
-  const minimapCanvas = document.getElementById("minimapCanvas");
-  if (minimapCanvas) {
-    const mCtx = minimapCanvas.getContext("2d");
-    const w = minimapCanvas.width;
-    const h = minimapCanvas.height;
-    
-    // Clear
-    mCtx.fillStyle = "rgba(10, 6, 15, 0.9)";
-    mCtx.fillRect(0, 0, w, h);
-    
-    // Draw base street grid lines
-    mCtx.strokeStyle = "rgba(255, 255, 255, 0.07)";
-    mCtx.lineWidth = 14;
-    mCtx.beginPath();
-    mCtx.moveTo(w / 2, 10);
-    mCtx.lineTo(w / 2, h - 10);
-    mCtx.moveTo(10, h / 2);
-    mCtx.lineTo(w - 10, h / 2);
-    mCtx.stroke();
-
-    // Draw active target zones
-    world.zones.forEach(zone => {
-      const px = w / 2 + (zone.ring.position.x / 95) * (w - 30);
-      const pz = h / 2 + (zone.ring.position.z / 95) * (h - 30);
-      mCtx.fillStyle = zone.cssColor || "#76ff03";
-      mCtx.beginPath();
-      mCtx.arc(px, pz, 5, 0, Math.PI * 2);
-      mCtx.fill();
-    });
-
-    // Draw No-Face location
-    if (noFace && !state.ended) {
-      const nX = w / 2 + (noFace.group.position.x / 95) * (w - 30);
-      const nZ = h / 2 + (noFace.group.position.z / 95) * (h - 30);
-      mCtx.fillStyle = "#ff2a2a";
-      mCtx.beginPath();
-      mCtx.arc(nX, nZ, 4, 0, Math.PI * 2);
-      mCtx.fill();
-      
-      // Pulse ring
-      mCtx.strokeStyle = "rgba(255, 42, 42, 0.32)";
-      mCtx.lineWidth = 2;
-      mCtx.beginPath();
-      mCtx.arc(nX, nZ, 7 + Math.abs(Math.sin(clock.elapsedTime * 4)) * 6, 0, Math.PI * 2);
-      mCtx.stroke();
-    }
-
-    // Draw Chase character
-    const cX = w / 2 + (chase.group.position.x / 95) * (w - 30);
-    const cZ = h / 2 + (chase.group.position.z / 95) * (h - 30);
-    mCtx.fillStyle = "#76ff03";
-    mCtx.beginPath();
-    mCtx.arc(cX, cZ, 5, 0, Math.PI * 2);
-    mCtx.fill();
-
-    // Look direction arrow
-    mCtx.strokeStyle = "#76ff03";
-    mCtx.lineWidth = 2.5;
-    mCtx.beginPath();
-    mCtx.moveTo(cX, cZ);
-    mCtx.lineTo(
-      cX - Math.sin(chase.group.rotation.y) * 9,
-      cZ - Math.cos(chase.group.rotation.y) * 9
-    );
-    mCtx.stroke();
-  }
+  updateGuidance(dt);
+  drawMinimap();
 
   updateCamera(dt);
   refreshHUD();
@@ -2024,6 +2165,11 @@ window.addEventListener("keydown", (event) => {
     event.preventDefault();
     cycleWeapon();
   }
+  if (code === "Tab") {
+    event.preventDefault();
+    document.getElementById("hudDetails")?.classList.toggle("hidden");
+  }
+  if (code === "Enter" && event.altKey) { event.preventDefault(); toggleFullscreen(); }
   if (code === "KeyF" || key === "f") {
     event.preventDefault();
     toggleVehicleDriving();
@@ -2113,6 +2259,26 @@ window.addEventListener("keyup", (event) => {
   }
 });
 
+// Pointer-lock mouse look (click the scene; Esc releases). Wheel adjusts camera distance.
+document.addEventListener("mousemove", (event) => {
+  if (document.pointerLockElement !== canvas || state.menu) return;
+  const sens = settings.camSensitivity / 100;
+  markCameraInput();
+  input.yaw -= event.movementX * 0.0032 * sens;
+  input.pitch = THREE.MathUtils.clamp(input.pitch - event.movementY * 0.0024 * sens * (settings.invertY ? -1 : 1), -0.55, 0.9);
+});
+canvas.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  settings.camDistance = THREE.MathUtils.clamp(settings.camDistance + Math.sign(event.deltaY) * 0.5, 2.5, 9);
+  persistSettings();
+}, { passive: false });
+canvas.addEventListener("click", () => {
+  if (!state.menu && !matchMedia("(pointer: coarse)").matches && document.pointerLockElement !== canvas) canvas.requestPointerLock?.()?.catch?.(() => {});
+});
+document.addEventListener("pointerlockchange", () => {
+  if (!document.pointerLockElement && !state.menu && !state.ended && state.started !== false && window.__hhPointerLockPause !== false) openPause?.();
+});
+
 canvas.addEventListener("pointerdown", (event) => {
   ensureAudio();
   startSpookyMusic();
@@ -2138,11 +2304,12 @@ window.addEventListener("pointermove", (event) => {
   input.lastX = event.clientX;
   input.lastY = event.clientY;
   const sens = settings.camSensitivity / 100;
+  markCameraInput();
   input.yaw -= dx * 0.006 * sens;
   input.pitch = THREE.MathUtils.clamp(
     input.pitch - dy * 0.004 * sens * (settings.invertY ? -1 : 1),
     state.reviewMode ? -0.3 : -0.65,
-    state.reviewMode ? 0.4 : 0.45
+    state.reviewMode ? 0.4 : 0.9
   );
 });
 
@@ -2351,44 +2518,49 @@ if (btnConfirmBrew) {
     if (recipe) {
       if (recipe.reward === "costumeSkeleton") {
         applyChaseCostume(chase, 4);
-        showToast("🔮 Mutated: Skeleton Ghost Costume!");
+        showToast("ðŸ”® Mutated: Skeleton Ghost Costume!");
         setRadio("Cauldron mutated! Chase is dressed as a Skeleton Ghost.");
       } else if (recipe.reward === "costumeCat") {
         applyChaseCostume(chase, 5);
-        showToast("🔮 Mutated: Black Cat Shadow Costume!");
+        showToast("ðŸ”® Mutated: Black Cat Shadow Costume!");
         setRadio("Cauldron mutated! Chase is dressed as a glowing Black Cat.");
       } else if (recipe.reward === "costumeGrim") {
         applyChaseCostume(chase, 3);
-        showToast("🔮 Mutated: Grim Slasher Costume!");
+        showToast("ðŸ”® Mutated: Grim Slasher Costume!");
         setRadio("Cauldron mutated! Chase is dressed as the Grim Slasher.");
       } else if (recipe.reward === "costumePumpkin") {
         applyChaseCostume(chase, 1);
-        showToast("🔮 Mutated: Legendary Pumpkin King Costume!");
+        showToast("ðŸ”® Mutated: Legendary Pumpkin King Costume!");
         setRadio("Cauldron mutated! Chase is wearing the glowing Pumpkin fit.");
       } else if (recipe.reward === "fireBombs") {
         state.eggs += 6;
         state.upgrades.stickyEggs = true;
-        showToast("🔮 Mutated: 6 Fire Candy Bombs!");
+        showToast("ðŸ”® Mutated: 6 Fire Candy Bombs!");
         setRadio("Cauldron mutated! Obtained double-strength Fire Candy Bombs.");
       } else if (recipe.reward === "potionSpeed") {
         state.health = Math.min(100, state.health + 30);
         state.stamina = 100;
         state.cash += 100;
-        showToast("🔮 Mutated: Warlock Speed Potion (+$100 Cash, +30 HP)!");
+        showToast("ðŸ”® Mutated: Warlock Speed Potion (+$100 Cash, +30 HP)!");
         setRadio("Cauldron mutated! Drank speed potion: stamina refueled, health gained.");
       } else if (recipe.reward === "cash250") {
         state.cash += 250;
-        showToast("🔮 Mutated: Golden Crown Upgrade (+$250 Cash)!");
+        showToast("ðŸ”® Mutated: Golden Crown Upgrade (+$250 Cash)!");
         setRadio("Cauldron mutated! Earned $250 gold payout.");
       } else if (recipe.reward === "cash300") {
         state.cash += 300;
-        showToast("🔮 Mutated: Golden Witch Hat (+$300 Cash)!");
+        showToast("ðŸ”® Mutated: Golden Witch Hat (+$300 Cash)!");
         setRadio("Cauldron mutated! Brewed a pure gold Witch Hat worth $300.");
       }
     }
 
     refreshHUD();
   });
+}
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  else document.documentElement.requestFullscreen?.({ navigationUI: "hide" }).catch(() => showToast("Fullscreen is not available here."));
 }
 
 function toggleVehicleDriving() {
@@ -2471,7 +2643,7 @@ if (new URLSearchParams(location.search).has("dev")) {
     },
     current: () => currentMissionZone()?.type ?? null,
     // Camera steering for automated walkthroughs (equivalent to mouse look).
-    setYaw: (y) => { input.yaw = y; },
+    setYaw: (y) => { input.yaw = y; markCameraInput(); },
     setPitch: (p) => { input.pitch = p; },
     goto: (x, z) => { chase.group.position.set(x, 0, z); },
     audioState: () => ({ attached: audio.isAttached(), ctx: listener.ctx?.state ?? "none", buses: Object.keys(audio.getBuses()) }),
@@ -2700,6 +2872,7 @@ menuRoot.addEventListener("click", (e) => {
     showToast(save.source === "backup" ? "Loaded backup save." : "Welcome back.");
   }
   else if (a === "resume") closeMenus();
+  else if (a === "fullscreen") toggleFullscreen();
   else if (a === "save") { const r = saveNow("manual"); pauseStatus.textContent = r.ok ? "Game saved." : "Could not save: " + r.reason; }
   else if (a === "restart") { resetGame(); closeMenus(); }
   else if (a === "title") { if (!state.missionFailed) saveNow("auto"); openTitle(); }
@@ -2814,7 +2987,7 @@ canvas.addEventListener("touchmove", e => {
     if (t.identifier !== touchState.lookId) continue;
     const sens = settings.camSensitivity / 100;
     input.yaw -= (t.clientX - touchState.lx) * 0.008 * sens;
-    input.pitch = THREE.MathUtils.clamp(input.pitch - (t.clientY - touchState.ly) * 0.005 * sens * (settings.invertY ? -1 : 1), -0.65, 0.45);
+    input.pitch = THREE.MathUtils.clamp(input.pitch - (t.clientY - touchState.ly) * 0.005 * sens * (settings.invertY ? -1 : 1), -0.55, 0.9);
     touchState.lx = t.clientX; touchState.ly = t.clientY;
   }
 }, { passive: true });
@@ -2853,8 +3026,10 @@ function pollGamepad() {
   else if (padMoving) { input.forward = 0; input.strafe = 0; padMoving = false; }
   const rx = dz(gp.axes[2] || 0), ry = dz(gp.axes[3] || 0);
   const sens = settings.camSensitivity / 100;
+  if (rx || ry) markCameraInput();
   input.yaw -= rx * 0.05 * sens;
-  input.pitch = THREE.MathUtils.clamp(input.pitch - ry * 0.035 * sens * (settings.invertY ? -1 : 1), -0.65, 0.45);
+  if (edge(11)) { settings.camDistance = settings.camDistance > 6 ? 2.8 : Math.min(9, settings.camDistance + 1.6); persistSettings(); }
+  input.pitch = THREE.MathUtils.clamp(input.pitch - ry * 0.035 * sens * (settings.invertY ? -1 : 1), -0.55, 0.9);
   if (pressed(5)) input.sprint = true;
   else if (padPrev.sprint) input.sprint = touchState.sprint;
   padPrev.sprint = pressed(5);

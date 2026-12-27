@@ -91,7 +91,8 @@ function findPath(sx, sz, tx, tz) {
 }
 
 // Setup: stand beside the parked car (harness), then everything else is real input.
-await ev("__hh.state.timeLeft = 9999, __hh.placeNearCar()");
+// Driving-only test: keep No-Face stunned so combat cannot end the run (combat is covered by the walkthrough).
+await ev("__hh.state.timeLeft = 9999, __hh.state.noFaceStunTimer = 1e9, __hh.placeNearCar()");
 await sleep(400);
 for (let i = 0; i < 6 && !(await ev("__hh.state.driving")); i++) { await ev("__hh.placeNearCar()"); await sleep(300); await press("KeyF", "f", 70); await sleep(700); }
 const report = { startedAt: new Date().toISOString(), entered: !!(await ev("__hh.state.driving")), legs: [], ok: false };
