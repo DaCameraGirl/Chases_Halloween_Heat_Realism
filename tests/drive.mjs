@@ -50,9 +50,8 @@ const audioCapture = audioStart !== null;
 let solids = [];
 const CELL = 1, MIN = -48, N = 97;
 const blocked = new Uint8Array(N * N);
-function buildGrid() {
+function buildGrid(pad = 1.6) {
   blocked.fill(0);
-  const pad = 1.6;
   for (const [x0, x1, z0, z1] of solids) {
     for (let gx = Math.floor((x0 - pad - MIN) / CELL); gx <= Math.ceil((x1 + pad - MIN) / CELL); gx++)
       for (let gz = Math.floor((z0 - pad - MIN) / CELL); gz <= Math.ceil((z1 + pad - MIN) / CELL); gz++)
@@ -60,7 +59,7 @@ function buildGrid() {
   }
 }
 const toCell = v => Math.max(0, Math.min(N - 1, Math.round((v - MIN) / CELL)));
-function findPath(sx, sz, tx, tz) {
+function findPath(sx, sz, tx, tz, radius = 0) {
   const start = toCell(sx) * N + toCell(sz), goal = toCell(tx) * N + toCell(tz);
   const g = new Float32Array(N * N).fill(Infinity), came = new Int32Array(N * N).fill(-1);
   // Binary min-heap of [f, cell].
@@ -71,25 +70,28 @@ function findPath(sx, sz, tx, tz) {
   push(0, start); g[start] = 0;
   const open = { get length() { return heap.length; } };
   const h = i => Math.hypot(Math.floor(i / N) - Math.floor(goal / N), (i % N) - (goal % N));
+  let reached = -1;
   while (open.length) {
     const [, cur] = pop();
     if (closed[cur]) continue;
     closed[cur] = 1;
-    if (cur === goal) break;
+    const wx = Math.floor(cur / N) * CELL + MIN, wz = (cur % N) * CELL + MIN;
+    if (!blocked[cur] && Math.hypot(wx - tx, wz - tz) <= radius) { reached = cur; break; }
     const cx = Math.floor(cur / N), cz = cur % N;
     for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]) {
       const nx = cx + dx, nz = cz + dz;
       if (nx < 0 || nz < 0 || nx >= N || nz >= N) continue;
       const ni = nx * N + nz;
-      if (blocked[ni] && ni !== goal) continue;
+      if (blocked[ni]) continue;
       if (dx && dz && (blocked[(cx + dx) * N + cz] || blocked[cx * N + cz + dz])) continue;
       const cost = g[cur] + (dx && dz ? 1.414 : 1);
       if (cost < g[ni]) { g[ni] = cost; came[ni] = cur; push(cost + h(ni), ni); }
     }
   }
   const pts = [];
-  for (let c = goal; c !== -1 && c !== start; c = came[c]) pts.unshift([Math.floor(c / N) * CELL + MIN, (c % N) * CELL + MIN]);
-  return pts.length ? pts : [[tx, tz]];
+  if (reached < 0) return null;
+  for (let c = reached; c !== start; c = came[c]) pts.unshift([Math.floor(c / N) * CELL + MIN, (c % N) * CELL + MIN]);
+  return pts;
 }
 
 // Walk to a parked car using keyboard input. The planner reads the QA harness,
@@ -105,8 +107,8 @@ if (car) {
     if (await ev("__hh.state.missionFailed")) break;
     if (Math.hypot(car.x-p[0], car.z-p[2]) < 2.9) { approached = true; break; }
     if (!path || Date.now()-planned > 2000) {
-      solids = await ev("__hh.solids()"); buildGrid();
-      path = findPath(p[0], p[2], car.x, car.z); pi = 0; planned = Date.now();
+      solids = await ev("__hh.solids()"); buildGrid(0.45);
+      path = findPath(p[0], p[2], car.x, car.z, 2.5); pi = 0; planned = Date.now();
     }
     if (!path?.length) break;
     while (pi < path.length-1 && Math.hypot(path[pi][0]-p[0], path[pi][1]-p[2]) < 1.3) pi++;
@@ -132,7 +134,7 @@ const targets = await ev("__hh.zoneTargets()");
 let maxSpeed = 0, reverses = 0;
 for (const tg of (process.env.DRIVE_DEBUG ? targets.slice(0, 1) : targets)) {
   if (report.failed) break;
-  const leg = { type: tg.type, arrived: false, seconds: 0, reverses: 0 };
+  const leg = { type: tg.type, arrived: false, seconds: 0, reverses: 0, obstructions: [] };
   const ls = Date.now();
   let path = null, pi = 0, lastProg = Date.now(), lastPos = null;
   while (Date.now() - ls < 40000) {
@@ -143,7 +145,20 @@ for (const tg of (process.env.DRIVE_DEBUG ? targets.slice(0, 1) : targets)) {
     const INDOOR = new Set(["safehouse", "candyForge", "costume", "garage", "ward", "mutation"]);
     if (Math.hypot(tg.x - d.x, tg.z - d.z) < (INDOOR.has(tg.type) ? 9 : Math.max(5, tg.r + 3))) { leg.arrived = true; break; }
     // Replan every 2.5 s: traffic moves and blocks the old route.
-    if (!path || Date.now() - (leg._plannedAt || 0) > 2500) { solids = await ev("__hh.solids(true)"); buildGrid(); path = findPath(d.x, d.z, tg.x, tg.z) || path; pi = 0; leg._plannedAt = Date.now(); }
+    if (!path || Date.now() - (leg._plannedAt || 0) > 2500) {
+      solids = await ev("__hh.solids(true)"); buildGrid();
+      // A reachable parking point within the arrival area is an alternative to
+      // the often obstructed objective centre, not a direct path through it.
+      const arrivalRadius = INDOOR.has(tg.type) ? 8 : Math.max(4, tg.r + 2);
+      path = findPath(d.x, d.z, tg.x, tg.z, arrivalRadius); pi = 0; leg._plannedAt = Date.now();
+      if (!path || !path.length) {
+        leg.obstructions.push({ x: d.x, z: d.z, target: [tg.x, tg.z], reason: "No reachable parking route in current collision grid" });
+        await W(false); await A(false); await D(false); await S(false);
+        console.log("OBSTRUCTION " + JSON.stringify(leg.obstructions.at(-1)));
+        // Refresh dynamic obstacles before trying another route.
+        await sleep(1000); continue;
+      }
+    }
     while (pi < path.length - 1 && Math.hypot(path[pi][0] - d.x, path[pi][1] - d.z) < 3) pi++;
     const look = path[Math.min(pi + 2, path.length - 1)];
     const want = Math.atan2(look[0] - d.x, look[1] - d.z);

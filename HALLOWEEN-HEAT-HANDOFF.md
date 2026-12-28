@@ -138,3 +138,8 @@ Official creator attribution:
    6. The Chase GLB, once AGY delivers and Angela approves it.
 4. For each milestone: branch, implement, run the syntax check, smoke test, walkthrough and drive test, open a PR, merge after `test` passes, verify live, and update `docs/RELEASE_NOTES.md`, `AGENTS.md` and the HP-12 register entry.
 5. Never publish private photos, force-push, change repository visibility, use other hosting, or submit to stores without authorization.
+
+## Local WIP route checkpoint (2026-12-28)
+- `tests/drive.mjs` now rejects unreachable grid paths and searches reachable parking cells within the destination arrival area. It reports obstructions and retries after refreshing solids; pedestrian planning uses smaller clearance. This is not acceptance-ready.
+- `private/controller-evidence/drive-route-ped-20261228/report.json`: entered and exited vehicle, but no route was found from approximately (-9.75, 14.77) to the Safehouse and the run failed at the first destination. Investigate whether the inflated grid encloses the initial car position and implement a safe recovery; do not interpret this as proof of a gameplay collision defect. The Beacon approach and all-destination acceptance remain untested by this revision.
+- The V5 delivery described by the owner has not been located or verified here. Preserve the existing production character and coordinate via issue #32.
