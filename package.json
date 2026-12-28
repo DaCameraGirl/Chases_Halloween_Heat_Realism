@@ -1,0 +1,10 @@
+{
+  "name": "chases-halloween-heat",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:nav": "node tests/nav.test.mjs",
+    "test:smoke": "node tests/smoke.mjs"
+  }
+}

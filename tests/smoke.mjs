@@ -199,6 +199,8 @@ await page.keyboard.press("r"); await page.waitForTimeout(300);
 await page.evaluate(() => __hh.placeNearCar()); await page.waitForTimeout(200);
 await page.keyboard.press("f"); await page.waitForTimeout(300);
 check(await page.evaluate(() => __hh.state.driving), "F enters a parked vehicle");
+const noRoute = await page.evaluate(() => __hh.zoneTargets().map(z => z.type).filter(t => !__hh.vehiclePath(t)?.length));
+check(noRoute.length === 0, "driving guidance finds a car-sized route to every destination " + JSON.stringify(noRoute));
 const c0 = await page.evaluate(() => __hh.chasePos());
 await page.keyboard.down("w");
 await page.waitForFunction(() => Math.abs(__hh.activeSpeed() || 0) > 4, null, { timeout: 15000 }).catch(() => {});

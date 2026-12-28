@@ -360,6 +360,16 @@ function navGrid() {
   if (!_nav || world.solids.length !== _navCount) { _nav = new NavGrid(world.solids, { agentRadius: 0.45 }); _navCount = world.solids.length; }
   return _nav;
 }
+// Driving routes need the car's own clearance (collision circles are r 1.0), doorway
+// barriers and other cars, so they cannot reuse Chase's pedestrian grid.
+const CAR_NAV_RADIUS = 1.25;
+const INDOOR_ZONES = new Set(["safehouse", "candyForge", "costume", "garage", "ward", "mutation"]);
+function vehiclePath(car, zone) {
+  const p = car.group.position, t = zone.ring.position;
+  const nav = new NavGrid(world.solids, { agentRadius: CAR_NAV_RADIUS, vehicle: true, ignoreCar: car });
+  // Indoor objectives: park outside, then walk in.
+  return nav.path(p.x, p.z, t.x, t.z, { goalRadius: INDOOR_ZONES.has(zone.type) ? 8 : zone.radius + 1 });
+}
 // Camera state: smoothed distance, last manual input time (for auto-recentre).
 const cam = { cur: 4.6, lastInput: -10, init: false };
 function markCameraInput() { cam.lastInput = clock.elapsedTime; }
@@ -1723,7 +1733,9 @@ function updateGuidance(dt) {
   if (!zone || state.ended || state.reviewMode) { state.guidePath = null; }
   else if (state.guideTimer <= 0) {
     state.guideTimer = 0.4;
-    state.guidePath = navGrid().path(cp.x, cp.z, zone.ring.position.x, zone.ring.position.z);
+    state.guidePath = state.driving && state.activeCar
+      ? vehiclePath(state.activeCar, zone)
+      : navGrid().path(cp.x, cp.z, zone.ring.position.x, zone.ring.position.z);
   }
   guideBeam.visible = !!zone && !state.ended;
   if (zone) { guideBeam.position.x = zone.ring.position.x; guideBeam.position.z = zone.ring.position.z; guideBeam.material.opacity = 0.12 + Math.sin(clock.elapsedTime * 2.5) * 0.05; }
@@ -2688,6 +2700,8 @@ if (new URLSearchParams(location.search).has("dev")) {
     drive: () => { const c = state.activeCar; return c ? { x: c.group.position.x, z: c.group.position.z, angle: c.angle, speed: c.speed } : null; },
     zoneTargets: () => world.zones.map(z => ({ type: z.type, x: z.ring.position.x, z: z.ring.position.z, r: z.radius })),
     audioFx: () => ["candy","bombThrow","bombBurst","stun","uiClick","victory","brake","carDoor","purchase","setMenuDuck"].filter(k => typeof audio[k] === "function").length,
+    // Same planner the in-game driving guidance uses.
+    vehiclePath: (type) => { const z = world.zones.find(q => q.type === type); return state.activeCar && z ? vehiclePath(state.activeCar, z) : null; },
     activeSpeed: () => state.activeCar ? state.activeCar.speed : null,
     noFacePos: () => noFace ? [noFace.group.position.x, noFace.group.position.z] : null,
     solids: (vehicle = false) => world.solids.filter(s => s.minX !== undefined && (vehicle || !s.carOnly) && !(state.activeCar && s.car === state.activeCar)).map(s => [s.minX, s.maxX, s.minZ, s.maxZ]),

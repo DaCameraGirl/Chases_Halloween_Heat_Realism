@@ -1,4 +1,4 @@
-﻿name: CI
+name: CI
 
 on:
   pull_request:
@@ -20,6 +20,8 @@ jobs:
       - name: Privacy guard (no reference photos tracked)
         run: |
           if git ls-files | grep -iE '(^|/)IMG_[0-9]+|assets/models/reference/.*\.(jpe?g|png|heic)$|^private/'; then echo "Private files tracked"; exit 1; fi
+      - name: Navigation unit tests
+        run: node tests/nav.test.mjs
       - name: Install Playwright Chromium
         run: npm i --no-save playwright@1.49.1 && npx playwright install --with-deps chromium
       - name: Browser smoke test (boot, controls, full route, fail/restart)

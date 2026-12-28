@@ -104,12 +104,15 @@ export function segmentHit(ax, ay, az, bx, by, bz, index, pad = 0.25) {
   return best;
 }
 
+// With { vehicle: true } the grid also contains doorway barriers and other cars, so a
+// route is one a car really fits through. Pass the driven car as ignoreCar.
 export class NavGrid {
-  constructor(solids, { cell = 0.5, bounds = 47, agentRadius = 0.45 } = {}) {
+  constructor(solids, { cell = 0.5, bounds = 47, agentRadius = 0.45, vehicle = false, ignoreCar = null } = {}) {
     this.cell = cell; this.min = -bounds; this.n = Math.round((bounds * 2) / cell) + 1;
     const n = this.n; this.blocked = new Uint8Array(n * n);
     for (const s of solids) {
-      if (s.minX === undefined || s.car || s.walkable || s.carOnly) continue;
+      if (s.minX === undefined || s.walkable) continue;
+      if (vehicle ? s.car && s.car === ignoreCar : s.car || s.carOnly) continue;
       const pad = agentRadius;
       for (let gx = Math.ceil((s.minX - pad - this.min) / cell); gx <= Math.floor((s.maxX + pad - this.min) / cell); gx++)
         for (let gz = Math.ceil((s.minZ - pad - this.min) / cell); gz <= Math.floor((s.maxZ + pad - this.min) / cell); gz++)
@@ -133,12 +136,16 @@ export class NavGrid {
     for (let i = 1; i < steps; i++) { const [gx, gz] = this.cellOf(ax + (bx - ax) * i / steps, az + (bz - az) * i / steps); if (!this.free(gx, gz)) return false; }
     return true;
   }
-  /** A* from world (sx,sz) to (tx,tz). Returns smoothed list of [x,z] waypoints (excluding start). */
-  path(sx, sz, tx, tz, maxNodes = 40000) {
+  /** A* from world (sx,sz) to (tx,tz). Returns smoothed list of [x,z] waypoints (excluding start).
+   *  With goalRadius > 0 the route ends at the first free cell within that distance of the
+   *  target (parking beside an indoor objective) instead of at the target itself. */
+  path(sx, sz, tx, tz, { maxNodes = 40000, goalRadius = 0 } = {}) {
     const n = this.n;
     const [s0, s1] = this.nearestFree(...this.cellOf(sx, sz));
     const [g0, g1] = this.nearestFree(...this.cellOf(tx, tz));
-    const start = s0 * n + s1, goal = g0 * n + g1;
+    const start = s0 * n + s1; let goal = g0 * n + g1;
+    const near = c => { const [wx, wz] = this.world(Math.floor(c / n), c % n); return Math.hypot(wx - tx, wz - tz) <= goalRadius; };
+    if (goalRadius && near(start)) return [this.world(s0, s1)];
     if (start === goal) return [[tx, tz]];
     const g = this.g || (this.g = new Float32Array(n * n)); g.fill(Infinity);
     const came = this.came || (this.came = new Int32Array(n * n)); came.fill(-1);
@@ -146,11 +153,11 @@ export class NavGrid {
     const heap = [];
     const push = (f, c) => { heap.push([f, c]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
     const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
-    const h = c => { const dx = Math.abs(Math.floor(c / n) - g0), dz = Math.abs(c % n - g1); return Math.max(dx, dz) + 0.414 * Math.min(dx, dz); };
+    const h = c => { const dx = Math.abs(Math.floor(c / n) - g0), dz = Math.abs(c % n - g1); return Math.max(0, Math.max(dx, dz) + 0.414 * Math.min(dx, dz) - goalRadius * 1.09 / this.cell); };
     g[start] = 0; push(h(start), start); let found = false, count = 0;
     while (heap.length && count++ < maxNodes) {
       const [, cur] = pop(); if (closed[cur]) continue; closed[cur] = 1;
-      if (cur === goal) { found = true; break; }
+      if (goalRadius ? near(cur) : cur === goal) { goal = cur; found = true; break; }
       const cx = Math.floor(cur / n), cz = cur % n;
       for (const [dx, dz] of [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]) {
         const nx = cx + dx, nz = cz + dz; if (!this.free(nx, nz)) continue;
@@ -162,7 +169,7 @@ export class NavGrid {
     if (!found) return null;
     const raw = [];
     for (let c = goal; c !== -1 && c !== start; c = came[c]) raw.unshift(this.world(Math.floor(c / n), c % n));
-    raw[raw.length - 1] = [tx, tz];
+    if (!goalRadius) raw[raw.length - 1] = [tx, tz];
     // String-pull: keep only waypoints needed for line of sight.
     const out = []; let ax = sx, az = sz, i = 0;
     while (i < raw.length) {
