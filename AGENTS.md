@@ -94,3 +94,4 @@ Read this before changing the repository.
 ## Local continuation in progress
 - `feature/controller-readiness` carries controller work. See `HALLOWEEN-HEAT-HANDOFF.md` for its test status. It is not yet a production checkpoint; physical controller acceptance and full gameplay regressions remain outstanding.
 - `feature/chase-integration-private` has an isolated worktree under ignored `private/chase-integration`; candidate GLBs are private and must not be published before owner approval and gameplay acceptance.
+- Branding PR #25 merged as `506fbcb8d96a4950f747e77fdfece060f14326e1`; Pages deploy succeeded and live About, Back and New Game interactions were checked. See handoff for current controller acceptance failures and remaining deployment checks.

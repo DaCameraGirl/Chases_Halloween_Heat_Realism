@@ -42,7 +42,8 @@ await send("Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: 1280
 await sleep(1500);
 await ev(`document.querySelector('#titleScreen [data-action="new"]').click()`);
 await sleep(800);
-const audioCapture = !!(await ev("__hh.startAudioCapture()"));
+const audioStart = await ev("(() => { const ok = __hh.startAudioCapture(); return ok ? Date.now()/1000 : null; })()");
+const audioCapture = audioStart !== null;
 
 
 // Grid A* over collision boxes (1 m cells, padded by Chase's radius).
@@ -91,22 +92,46 @@ function findPath(sx, sz, tx, tz) {
   return pts.length ? pts : [[tx, tz]];
 }
 
-// Setup: stand beside the parked car (harness), then everything else is real input.
-// Driving-only test: keep No-Face stunned so combat cannot end the run (combat is covered by the walkthrough).
-await ev("__hh.state.timeLeft = 9999, __hh.state.noFaceStunTimer = 1e9, __hh.placeNearCar()");
-await sleep(400);
-for (let i = 0; i < 6 && !(await ev("__hh.state.driving")); i++) { await ev("__hh.placeNearCar()"); await sleep(300); await press("KeyF", "f", 70); await sleep(700); }
-const report = { startedAt: new Date().toISOString(), entered: !!(await ev("__hh.state.driving")), legs: [], ok: false };
+// Walk to a parked car using keyboard input. The planner reads the QA harness,
+// but never teleports Chase, changes the timer, or disables the pursuer.
+const startPos = await ev("__hh.chasePos()");
+const cars = await ev("__hh.cars()");
+const car = cars.filter(c => c.type !== "traffic").sort((a, b) => Math.hypot(a.x-startPos[0], a.z-startPos[2]) - Math.hypot(b.x-startPos[0], b.z-startPos[2]))[0];
+let approached = false;
+if (car) {
+  const start = Date.now(); let path = null, pi = 0, planned = 0, moving = false;
+  while (Date.now() - start < 30000) {
+    const p = await ev("__hh.chasePos()");
+    if (await ev("__hh.state.missionFailed")) break;
+    if (Math.hypot(car.x-p[0], car.z-p[2]) < 2.9) { approached = true; break; }
+    if (!path || Date.now()-planned > 2000) {
+      solids = await ev("__hh.solids()"); buildGrid();
+      path = findPath(p[0], p[2], car.x, car.z); pi = 0; planned = Date.now();
+    }
+    if (!path?.length) break;
+    while (pi < path.length-1 && Math.hypot(path[pi][0]-p[0], path[pi][1]-p[2]) < 1.3) pi++;
+    const aim = path[pi];
+    await ev(`__hh.setYaw(${Math.atan2(-(aim[0]-p[0]), -(aim[1]-p[2]))})`);
+    if (!moving) { await key("keyDown", "KeyW", "w", 87); moving = true; }
+    await sleep(60);
+  }
+  if (moving) await key("keyUp", "KeyW", "w", 87);
+}
+if (approached) { await sleep(300); await press("KeyF", "f", 70); await sleep(700); }
+const report = { startedAt: new Date().toISOString(), approached, entered: !!(await ev("__hh.state.driving")), legs: [], ok: false };
+if (!report.entered) report.failed = "Could not walk to and enter a parked car";
 const t0 = Date.now();
 const down = {};
 const set = async (code, k, vk, on) => { if (!!down[code] !== on) { await key(on ? "keyDown" : "keyUp", code, k, vk); down[code] = on; } };
 const W = on => set("KeyW", "w", 87, on), S = on => set("KeyS", "s", 83, on), A = on => set("KeyA", "a", 65, on), D = on => set("KeyD", "d", 68, on);
 // Learn the steering sign: tap A while rolling.
-await W(true); await sleep(1200); const a0 = (await ev("__hh.drive()")).angle; await A(true); await sleep(500); await A(false);
-const a1 = (await ev("__hh.drive()")).angle; const aSign = Math.sign(a1 - a0) || 1; report.steerSign = aSign;
+if (report.entered) { await W(true); await sleep(1200); }
+const a0 = (await ev("__hh.drive()"))?.angle ?? 0; if (report.entered) { await A(true); await sleep(500); await A(false); }
+const a1 = (await ev("__hh.drive()"))?.angle ?? a0; const aSign = Math.sign(a1 - a0) || 1; report.steerSign = aSign;
 const targets = await ev("__hh.zoneTargets()");
 let maxSpeed = 0, reverses = 0;
 for (const tg of (process.env.DRIVE_DEBUG ? targets.slice(0, 1) : targets)) {
+  if (report.failed) break;
   const leg = { type: tg.type, arrived: false, seconds: 0, reverses: 0 };
   const ls = Date.now();
   let path = null, pi = 0, lastProg = Date.now(), lastPos = null;
@@ -140,16 +165,18 @@ for (const tg of (process.env.DRIVE_DEBUG ? targets.slice(0, 1) : targets)) {
   delete leg._plannedAt; report.legs.push(leg);
   const p = await ev("__hh.drive()"); console.log("LEG " + JSON.stringify({ ...leg, at: p && [+p.x.toFixed(1), +p.z.toFixed(1)], target: [tg.x, tg.z] }));
   await A(false); await D(false); await W(false); await S(true); await sleep(900); await S(false);
+  if (!leg.arrived) { report.failed ||= `Could not reach ${tg.type}`; break; }
 }
 report.maxSpeed = +maxSpeed.toFixed(1); report.reverses = reverses;
-await press("KeyF", "f", 70); await sleep(600);
+if (await ev("__hh.state.driving")) { await press("KeyF", "f", 70); await sleep(600); }
 const ex = await ev("__hh.chasePos()");
 report.exited = !(await ev("__hh.state.driving")); report.exitClear = !(await ev(`__hh.blockedAt(${ex[0]}, ${ex[2]})`));
-report.ok = !report.failed && report.entered && report.legs.every(l => l.arrived) && report.exited && report.exitClear;
+report.ok = !report.failed && report.approached && report.entered && report.legs.length === targets.length && report.legs.every(l => l.arrived) && report.exited && report.exitClear;
 report.totalSeconds = +((Date.now() - t0) / 1000).toFixed(1);
 await sleep(1500);
 await send("Page.stopScreencast");
 report.audioCapture = audioCapture;
+report.audioStartEpoch = audioStart;
 const audioB64 = audioCapture ? await ev("__hh.stopAudioCapture()") : null;
 if (audioB64) await writeFile(`${outDir}/audio.webm`, Buffer.from(audioB64, "base64"));
 const span = (frames.at(-1) - frames[0]) || 1;

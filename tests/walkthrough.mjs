@@ -42,7 +42,8 @@ await send("Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: 1280
 await sleep(1500);
 await ev(`document.querySelector('#titleScreen [data-action="new"]').click()`);
 await sleep(800);
-const audioCapture = !!(await ev("__hh.startAudioCapture()"));
+const audioStart = await ev("(() => { const ok = __hh.startAudioCapture(); return ok ? Date.now()/1000 : null; })()");
+const audioCapture = audioStart !== null;
 
 
 // Grid A* over collision boxes (1 m cells, padded by Chase's radius).
@@ -147,6 +148,7 @@ report.totalSeconds = +((Date.now() - t0) / 1000).toFixed(1);
 await sleep(2500);
 await send("Page.stopScreencast");
 report.audioCapture = audioCapture;
+report.audioStartEpoch = audioStart;
 const audioB64 = audioCapture ? await ev("__hh.stopAudioCapture()") : null;
 if (audioB64) { await writeFile(`${outDir}/audio.webm`, Buffer.from(audioB64, "base64")); report.audioBytes = Math.round(audioB64.length * 0.75); }
 await sleep(300);
