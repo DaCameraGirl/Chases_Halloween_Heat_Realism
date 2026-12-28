@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { createWorld } from "./world.js?v=1.1.1";
 import { SolidIndex, moveCircle, segmentHit, NavGrid } from "./physics.js?v=1.1.1";
 import { loadCityAssets } from "./cityAssets.js?v=1.1.1";
-import { GRAPHICS_PRESETS, getGraphicsPresetName, setGraphicsPresetName } from "./graphics.js?v=1.1.1";
+import { GRAPHICS_PRESETS, nextAdaptiveScale, getGraphicsPresetName, setGraphicsPresetName } from "./graphics.js?v=1.1.1";
 import { writeSave, readSave, hasSave } from "./save.js?v=1.1.1";
 import * as audio from "./audio.js?v=1.1.1";
 import { createChaseCharacter, applyChaseCostume, createNoFaceCharacter, costumeStyles } from "./character.js?v=1.1.1";
@@ -21,14 +21,18 @@ function readRenderScale() {
   return gfx.renderScale;
 }
 let renderScale = readRenderScale();
-const basePixelRatio = () => Math.min(window.devicePixelRatio, gfx.pixelRatio) * renderScale;
+let adaptiveScale = 1;
+const basePixelRatio = () => Math.min(window.devicePixelRatio, gfx.pixelRatio) * renderScale * adaptiveScale;
 renderer.setPixelRatio(basePixelRatio());
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.32;
 renderer.shadowMap.enabled = gfx.shadows;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+// The moon never moves and most casters are static, so the map is refreshed at gfx.shadowHz.
+renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.needsUpdate = true;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x111a2b);
@@ -128,8 +132,9 @@ for (const lamp of world.lamps) lamp.light.castShadow = false;
 // On integrated GPUs every point light is evaluated per pixel on every lit
 // surface. Low/Medium replace lamp point lights with additive light-pool
 // decals (one shared texture), keeping the sodium-pool look at a fraction of
-// the cost. High keeps real dynamic lamp lights.
-if (!gfx.lampLights) {
+// the cost. High lights the nearest lamps for real (see updateActiveLights) and
+// uses the decals for the rest.
+{
   const c = document.createElement("canvas");
   c.width = c.height = 128;
   const g = c.getContext("2d");
@@ -143,7 +148,7 @@ if (!gfx.lampLights) {
   poolTex.colorSpace = THREE.SRGBColorSpace;
   const poolGeo = new THREE.PlaneGeometry(9, 9);
   for (const lamp of world.lamps) {
-    lamp.light.parent?.remove(lamp.light);
+    if (!gfx.lampLights) lamp.light.parent?.remove(lamp.light);
     const mat = new THREE.MeshBasicMaterial({ map: poolTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: true });
     const pool = new THREE.Mesh(poolGeo, mat);
     pool.rotation.x = -Math.PI / 2;
@@ -154,6 +159,49 @@ if (!gfx.lampLights) {
   }
 }
 
+// Presets with activeLights keep a fixed number of the nearest lights on. The count
+// must not vary: three.js recompiles every lit material when it does.
+const managedLights = { point: [], spot: [] };
+if (gfx.activeLights) {
+  const fixed = new Set([warmFill, coolStreetFill]);
+  scene.traverse(o => {
+    if (fixed.has(o)) return;
+    if (o.isPointLight) managedLights.point.push(o); else if (o.isSpotLight) managedLights.spot.push(o);
+  });
+}
+const _lightPos = new THREE.Vector3();
+let lightTimer = 0, shadowTimer = 0;
+function updateActiveLights(center) {
+  for (const kind of ["point", "spot"]) {
+    const list = managedLights[kind];
+    for (const l of list) {
+      l.getWorldPosition(_lightPos);
+      // Unlit lights (e.g. underglow not bought yet) go last; a small bonus for lit ones prevents flicker.
+      l.userData.rank = _lightPos.distanceTo(center) - (l.visible ? 1.5 : 0) + (l.intensity > 0.01 ? 0 : 1000);
+    }
+    list.sort((a, b) => a.userData.rank - b.userData.rank);
+    list.forEach((l, i) => { l.visible = i < gfx.activeLights[kind]; });
+  }
+  for (const lamp of world.lamps) if (lamp.pool) lamp.pool.visible = !lamp.light.visible;
+}
+let adaptTime = 0, adaptFrames = 0;
+function updateAdaptiveResolution(dt) {
+  if (!gfx.minScale || document.hidden || dt >= 0.25) { adaptTime = adaptFrames = 0; return; } // skip loads and tab switches
+  adaptTime += dt; adaptFrames++;
+  if (adaptTime < 1.5) return;
+  const next = nextAdaptiveScale(adaptiveScale, adaptTime / adaptFrames * 1000, gfx.minScale);
+  adaptTime = adaptFrames = 0;
+  if (Math.abs(next - adaptiveScale) < 0.005) return;
+  adaptiveScale = next;
+  renderer.setPixelRatio(basePixelRatio());
+  composer.setPixelRatio(basePixelRatio());
+}
+function updateRenderBudget(dt) {
+  updateAdaptiveResolution(dt);
+  if (gfx.shadows && (shadowTimer -= dt) <= 0) { shadowTimer = 1 / gfx.shadowHz; renderer.shadowMap.needsUpdate = true; }
+  if (gfx.activeLights && (lightTimer -= dt) <= 0) { lightTimer = 0.25; updateActiveLights(chase.group.position); }
+}
+
 // POST PROCESSING EFFECT COMPOSER SETUP
 const renderPass = new RenderPass(scene, camera);
 const bloomPass = new UnrealBloomPass(
@@ -162,6 +210,8 @@ const bloomPass = new UnrealBloomPass(
   0.4,
   0.9
 );
+// Bloom is a blur, so it does not need the full frame resolution.
+bloomPass.setSize = (w, h) => UnrealBloomPass.prototype.setSize.call(bloomPass, Math.max(2, Math.round(w * (gfx.bloomScale ?? 1))), Math.max(2, Math.round(h * (gfx.bloomScale ?? 1))));
 if (new URLSearchParams(location.search).has("dev")) document.body.classList.add("dev-mode");
 
 const HorrorGlitchShader = {
@@ -1943,6 +1993,7 @@ function tick() {
   const realDt = Math.min(clock.getDelta(), 0.25);
   const dt = Math.min(realDt, 0.033);
   pollGamepad(realDt);
+  updateRenderBudget(realDt);
   if (state.menu) {
     // Menus freeze the simulation; keep rendering the live scene behind them.
     updateCamera(Math.min(realDt, 0.033) * 0.3);
@@ -2702,6 +2753,7 @@ if (new URLSearchParams(location.search).has("dev")) {
     audioFx: () => ["candy","bombThrow","bombBurst","stun","uiClick","victory","brake","carDoor","purchase","setMenuDuck"].filter(k => typeof audio[k] === "function").length,
     // Same planner the in-game driving guidance uses.
     vehiclePath: (type) => { const z = world.zones.find(q => q.type === type); return state.activeCar && z ? vehiclePath(state.activeCar, z) : null; },
+    adaptiveScale: () => adaptiveScale,
     activeSpeed: () => state.activeCar ? state.activeCar.speed : null,
     noFacePos: () => noFace ? [noFace.group.position.x, noFace.group.position.z] : null,
     solids: (vehicle = false) => world.solids.filter(s => s.minX !== undefined && (vehicle || !s.carOnly) && !(state.activeCar && s.car === state.activeCar)).map(s => [s.minX, s.maxX, s.minZ, s.maxZ]),

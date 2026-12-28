@@ -1,6 +1,7 @@
 // Browser smoke/regression test. Serves the repo, loads the game with the
 // dev-only QA harness, and checks boot, model load, controls, route
 // progression, failure and restart. Run: node tests/smoke.mjs
+// SMOKE_PART=controller or SMOKE_PART=core runs one half, so the two can run at once.
 import { chromium } from "playwright";
 import http from "node:http";
 import { readFile } from "node:fs/promises";
@@ -19,6 +20,8 @@ const server = http.createServer(async (req, res) => {
 }).listen(0);
 const port = server.address().port;
 
+const part = process.env.SMOKE_PART || "all";
+if (!["all", "controller", "core"].includes(part)) throw new Error("Unknown SMOKE_PART " + part);
 const failures = [];
 const check = (ok, msg) => { console.log(`${ok ? "PASS" : "FAIL"} ${msg}`); if (!ok) failures.push(msg); };
 
@@ -46,6 +49,7 @@ const visible = sel => page.$eval(sel, el => !el.classList.contains("hidden") &&
 check(await visible("#titleScreen"), "title screen shown on boot");
 check(await page.$eval("#btnContinue", b => b.disabled), "Continue disabled with no save");
 check(await page.evaluate(() => __hh.state.menu === "title"), "simulation paused on title");
+if (part !== "core") {
 await page.evaluate(() => { window.__testPad = { index: 0, connected: true, mapping: "standard", axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) }; });
 await page.focus('#titleScreen [data-action="new"]');
 await page.waitForTimeout(1000);
@@ -89,6 +93,8 @@ await page.waitForTimeout(500);
 await page.evaluate(() => { window.__testPad = null; });
 await page.waitForTimeout(800);
 check(await page.evaluate(() => __hh.state.menu === "pause"), "disconnect during gameplay pauses the game");
+}
+if (part !== "controller") {
 await page.reload();
 await page.waitForFunction(() => window.__hh && __hh.state.menu === "title", null, { timeout: 60000 });
 for (const [action, screen] of [["settings", "#settingsScreen"], ["controls", "#controlsScreen"], ["credits", "#creditsScreen"]]) {
@@ -235,9 +241,10 @@ check(await visible("#controlsScreen"), "pause > controls opens");
 await page.click('#controlsScreen [data-action="back"]'); await page.click('#pauseScreen [data-action="resume"]');
 check(await page.$("#renderScale") !== null, "resolution slider present");
 
+}
 check(errors.length === 0, `no page errors (${errors.slice(0, 3).join(" | ")})`);
-await page.screenshot({ path: "tests/smoke.png" });
+if (part !== "controller") await page.screenshot({ path: "tests/smoke.png" });
 await browser.close();
 server.close();
 if (failures.length) { console.error(`${failures.length} check(s) failed`); process.exit(1); }
-console.log("All smoke checks passed");
+console.log(part === "all" ? "All smoke checks passed" : `Smoke part passed: ${part}`);

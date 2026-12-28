@@ -1,6 +1,7 @@
 // Vehicle route planning regression tests (pure logic, no browser).
 // Run: node tests/nav.test.mjs
 import assert from "node:assert/strict";
+import { nextAdaptiveScale } from "../js/graphics.js";
 import { NavGrid, SolidIndex, moveCircle } from "../js/physics.js";
 
 const box = (minX, maxX, minZ, maxZ, extra = {}) => ({ minX, maxX, minZ, maxZ, ...extra });
@@ -58,5 +59,13 @@ test("pedestrian movement still slides along walls", () => {
   const pos = { x: 0, z: 0 };
   moveCircle(pos, 3, 3, 0.42, new SolidIndex([box(-10, 10, 1, 2)]));
   assert.ok(pos.x > 2.5 && pos.z < 0.6);
+});
+test("adaptive resolution lowers, recovers, stays in range and does not oscillate", () => {
+  assert.ok(nextAdaptiveScale(1, 60, 0.7) < 1);
+  assert.equal(nextAdaptiveScale(0.7, 60, 0.7), 0.7);
+  assert.equal(nextAdaptiveScale(1, 10, 0.7), 1);
+  assert.ok(nextAdaptiveScale(0.8, 15, 0.7) > 0.8);
+  // Fully pixel-bound GPU: one step down from the slow threshold must not trigger a step up.
+  assert.equal(nextAdaptiveScale(0.9, 35.1 * 0.81, 0.6), 0.9);
 });
 console.log(`All ${n} navigation tests passed`);
