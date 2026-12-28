@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Chase's Halloween Heat: Realism Build</title>
   <meta name="description" content="Realism-first prototype for Chase's Halloween Heat.">
+  <meta name="author" content="Angela Hudson Nelson, Founder &amp; Creator, DaCameraGirl Studios">
   <link rel="stylesheet" href="./css/styles.css?v=1.0.1">
   <script>
     // Global error listener to print exceptions directly on screen for easy debugging
@@ -97,6 +98,7 @@
         <span class="eyebrow">Chase's</span>
         <h1 class="game-title">Halloween Heat</h1>
         <p class="tagline">One night. One route home. Something without a face is following you.</p>
+        <p class="creator-credit">Created by Angela Hudson Nelson<br>Founder &amp; Creator, DaCameraGirl Studios</p>
       </div>
       <nav class="menu-list">
         <button class="menu-btn" data-action="new">New Game</button>
@@ -104,6 +106,7 @@
         <button class="menu-btn" data-action="settings">Settings</button>
         <button class="menu-btn" data-action="controls">Controls</button>
         <button class="menu-btn" data-action="credits">Credits</button>
+        <button class="menu-btn" data-action="about">About</button>
         <button class="menu-btn" data-action="quit">Quit</button>
       </nav>
       <p class="menu-status" id="menuStatus" role="status"></p>
@@ -172,11 +175,20 @@
     <section id="creditsScreen" class="menu-screen hidden" data-screen="credits">
       <h2 class="menu-heading">Credits</h2>
       <div class="credits">
-        <p><strong>Chase's Halloween Heat</strong>, an original game by DaCameraGirl (Angela).</p>
+        <p><strong>Angela Hudson Nelson</strong><br>Founder &amp; Creator<br>DaCameraGirl Studios</p>
         <p>Chase character model built by GLB Factory with the family's permission.</p>
         <p>Rendering: three.js (MIT License).</p>
         <p>All music, ambience and sound effects are original and generated in real time with the Web Audio API. No third-party audio is used.</p>
         <p>Development assistance: Perplexity Computer.</p>
+      </div>
+      <button class="menu-btn" data-action="back">Back</button>
+    </section>
+
+    <section id="aboutScreen" class="menu-screen hidden" data-screen="about">
+      <h2 class="menu-heading">About</h2>
+      <div class="credits">
+        <p><strong>Chase's Halloween Heat</strong></p>
+        <p>Created by Angela Hudson Nelson<br>Founder &amp; Creator<br>DaCameraGirl Studios</p>
       </div>
       <button class="menu-btn" data-action="back">Back</button>
     </section>

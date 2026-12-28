@@ -1,5 +1,8 @@
 # Release notes
 
+## Creator attribution candidate (not released)
+- Adds Angela Hudson Nelson, Founder & Creator, DaCameraGirl Studios to the title, About, Credits and page metadata. The studio link and QR code remain pending confirmation that the website is publicly available.
+
 ## 2026-12-27: Movement, navigation, camera, pursuit and HUD (v1.2)
 ### Movement and collision
 - New `js/physics.js` adds a spatial hash, swept circle movement with wall sliding and corner push-out, a camera ray test and a 0.5 m navigation grid with A* and path smoothing.

@@ -2897,7 +2897,7 @@ menuRoot.addEventListener("click", (e) => {
   else if (a === "save") { const r = saveNow("manual"); pauseStatus.textContent = r.ok ? "Game saved." : "Could not save: " + r.reason; }
   else if (a === "restart") { resetGame(); closeMenus(); }
   else if (a === "title") { if (!state.missionFailed) saveNow("auto"); openTitle(); }
-  else if (a === "settings" || a === "controls" || a === "credits") openSub(a);
+  else if (a === "settings" || a === "controls" || a === "credits" || a === "about") openSub(a);
   else if (a === "back") menuBack();
   else if (a === "quit") {
     saveNow("auto");

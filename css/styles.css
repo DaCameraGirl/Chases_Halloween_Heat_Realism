@@ -470,6 +470,13 @@ code {
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
 }
 .title-art { text-align: center; margin-bottom: 24px; }
+.creator-credit { color: #d8cdbd; font-size: 13px; line-height: 1.45; margin: 12px 0 0; }
+@media (max-height: 760px) {
+  #titleScreen { padding-top: 22px; padding-bottom: 22px; }
+  #titleScreen .title-art { margin-bottom: 16px; }
+  #titleScreen .menu-list { gap: 6px; }
+  #titleScreen .menu-btn { padding-top: 9px; padding-bottom: 9px; }
+}
 .title-art .eyebrow { letter-spacing: 0.4em; color: #ff9b4a; font-size: 13px; }
 .game-title {
   font-size: clamp(40px, 7vw, 64px); line-height: 1; margin: 6px 0 10px;
