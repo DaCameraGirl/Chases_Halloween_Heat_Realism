@@ -778,7 +778,8 @@ export function createNoFaceCharacter(scene) {
 
 // Real-world locomotion speeds for the handoff clips (metres per second).
 const CLIP_SPEED = { Walk: 1.4, Run: 3.5 };
-const LOOP_CLIPS = new Set(["Idle", "Walk", "Run", "Talk", "LookAround"]);
+const LOOP_CLIPS = new Set(["Idle", "Walk", "Run", "Talk", "LookAround", "DriveIdle", "PassengerIdle"]);
+const HOLD_CLIPS = new Set(["Sit", "SteerLeft", "SteerRight", "DriveReverseLook"]);
 
 function createAnimationController(model, clips, config) {
   if (!clips?.length) {
@@ -790,7 +791,7 @@ function createAnimationController(model, clips, config) {
     const action = mixer.clipAction(clip);
     if (!LOOP_CLIPS.has(clip.name)) {
       action.setLoop(THREE.LoopOnce, 1);
-      action.clampWhenFinished = clip.name === "Sit";
+      action.clampWhenFinished = HOLD_CLIPS.has(clip.name);
     }
     actions[clip.name] = action;
   }
@@ -823,9 +824,20 @@ function createAnimationController(model, clips, config) {
     mixer,
     actions,
     /** speed: ground speed in world units per second. */
-    updateAnimation(dt, { speed = 0, driving = false, turning = null } = {}) {
+    updateAnimation(dt, { speed = 0, driving = false, steer = 0, reversing = false, passenger = false, turning = null } = {}) {
       if (!oneShot) {
-        if (driving || speed < 0.05) {
+        if (driving) {
+          let targetClip = "DriveIdle";
+          if (reversing && actions.DriveReverseLook) targetClip = "DriveReverseLook";
+          else if (steer < -0.15 && actions.SteerLeft) targetClip = "SteerLeft";
+          else if (steer > 0.15 && actions.SteerRight) targetClip = "SteerRight";
+          else if (!actions.DriveIdle) targetClip = "Idle";
+          fadeTo(targetClip, 0.16);
+          if (current) current.timeScale = 1;
+        } else if (passenger && actions.PassengerIdle) {
+          fadeTo("PassengerIdle", 0.22);
+          if (current) current.timeScale = 1;
+        } else if (speed < 0.05) {
           // TurnLeft/TurnRight rotate the Root bone 90 degrees; gameplay already
           // rotates the character, so in-place turns stay on Idle.
           fadeTo("Idle");

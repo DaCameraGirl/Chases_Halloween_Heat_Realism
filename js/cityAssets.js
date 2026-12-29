@@ -27,7 +27,13 @@ function prepare(root, { leaves = true } = {}) {
         o.castShadow = false;
         m.toneMapped = true;
       }
-      if (/^(Glass)$/.test(m.name)) { m.envMapIntensity = 1.4; }
+      if (/^(Glass)$/.test(m.name)) {
+        m.envMapIntensity = 1.1;
+        m.transparent = true;
+        m.opacity = 0.34;
+        m.depthWrite = false;
+        m.side = THREE.DoubleSide;
+      }
       // Painted whites sit below the bloom threshold so they read as paint, not light.
       if (/^(Trim|PicketPaint|Gutter)$/.test(m.name) && !m.userData.dimmed) { m.color.multiplyScalar(0.72); m.userData.dimmed = true; }
     }
@@ -97,5 +103,35 @@ export function rigVehicle(obj) {
     wheels.push({ steer, spin, front: name.includes("f") && name[name.length - 2] === "f" });
   }
   const body = obj.getObjectByName("Body");
-  return { wheels, body };
+  // Add cabin steering wheel aligned to Chase V6.1b WHEEL_CENTER (0, 0.89, 0.44), r=0.175 m, tilt=22 deg.
+  let steeringWheel = null;
+  if (body) {
+    const wheelPivot = new THREE.Group();
+    wheelPivot.name = "SteeringWheelPivot";
+    wheelPivot.position.set(0.36, 0.91, 0.52);
+    wheelPivot.rotation.x = THREE.MathUtils.degToRad(22);
+    const rim = new THREE.Mesh(
+      new THREE.TorusGeometry(0.175, 0.02, 8, 20),
+      new THREE.MeshStandardMaterial({ color: 0x181a20, roughness: 0.72, metalness: 0.1 })
+    );
+    const hub = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.045, 0.045, 0.035, 10),
+      new THREE.MeshStandardMaterial({ color: 0x262932, roughness: 0.55, metalness: 0.2 })
+    );
+    hub.rotation.x = Math.PI / 2;
+    const spoke = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.025, 0.02),
+      new THREE.MeshStandardMaterial({ color: 0x262932, roughness: 0.55, metalness: 0.2 })
+    );
+    const column = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.022, 0.028, 0.24, 8),
+      new THREE.MeshStandardMaterial({ color: 0x14161b, roughness: 0.8 })
+    );
+    column.rotation.x = Math.PI / 2;
+    column.position.z = 0.12;
+    wheelPivot.add(rim, hub, spoke, column);
+    body.add(wheelPivot);
+    steeringWheel = wheelPivot;
+  }
+  return { wheels, body, steeringWheel };
 }
