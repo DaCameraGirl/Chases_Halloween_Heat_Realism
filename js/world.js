@@ -955,7 +955,10 @@ export function createWorld(scene, assets = null) {
     if (model) {
       // Lighten the palette colour so tinted siding still reads as painted wood at night.
       const tint = new THREE.Color(config.color).lerp(new THREE.Color(0xffffff), 0.28);
-      group.add(instance(model, { tint }));
+      const bldg = instance(model, { tint });
+      // Raise Hearse Garage doorway awning vertically so Chase (targetHeight 3.1) clears it cleanly without altering XZ collision.
+      if (modelId === "hearse_garage") bldg.scale.y = 1.24;
+      group.add(bldg);
     }
     group.position.set(config.x, 0, config.z);
     group.rotation.y = config.rotation || 0;

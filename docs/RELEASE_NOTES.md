@@ -1,5 +1,13 @@
 # Release notes
 
+## 2026-12-29: Chase V6.1b Character Integration, Visible Driver & Lighting/HUD Polish
+- Integrated approved Chase V6.1b Gameplay GLB (`56,729` raw glTF tris, `17.83 MB`, 41 exact bones, 21 clips, 21 facial expressions, relaxed `Idle`/`Wave` arms, seamless rolled ribbed cuffs, full blink closure, `1.80 m` height). Prior `chase.v2` remains backed up locally for rollback.
+- Vehicles now keep Chase visible inside the cabin at real-world scale (`1.8 / 3.1`) behind semi-transparent windows, with a steering wheel aligned to the 10-and-2 grip (`WHEEL_CENTER (0, 0.89, 0.44)`, `r = 0.175 m`, `22°` tilt).
+- Wired all 7 vehicle clips in `js/character.js` (`DriveIdle`, `SteerLeft`, `SteerRight`, `DriveReverseLook`, `PassengerIdle`, `EnterVehicleDriver`, `ExitVehicleDriver`).
+- Calibrated Medium/High lighting and `UnrealBloomPass` (`threshold: 1.28`, `strength: 0.18`) to remove bright white halos on drawstrings, sneakers, skin highlights, and painted trim.
+- Raised Hearse Garage doorway awning (`scale.y = 1.24`, XZ collision unchanged), honored `chase.config.json` `receiveShadow: false` on Chase, and lifted `#toast` cleanly above `#promptCard` (`bottom: calc(18% + 62px)`).
+- Verified with 0 console/page errors on Medium & High, plus unassisted 5-mission `walkthrough` (`63.8 s`, HP `100`, `57 s` left) and 7-destination `drive` (`69.8 s`, `7/7`, `exitClear: true`) regressions.
+
 ## Creator attribution candidate (not released)
 - Adds Angela Hudson Nelson, Founder & Creator, DaCameraGirl Studios to the title, About, Credits and page metadata. The studio link and QR code remain pending confirmation that the website is publicly available.
 

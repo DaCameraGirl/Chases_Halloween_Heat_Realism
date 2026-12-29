@@ -26,7 +26,7 @@ renderer.setPixelRatio(basePixelRatio());
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.32;
+renderer.toneMappingExposure = 1.14;
 renderer.shadowMap.enabled = gfx.shadows;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -37,11 +37,11 @@ scene.fog = new THREE.FogExp2(0x1b2538, 0.0068);
 // Scene Global Lighting Setup
 // Low/Medium drop most point lights for performance, so they get stronger
 // ambient moonlight to keep the night readable.
-const ambientLight = new THREE.AmbientLight(0xa8b9ec, gfx.lampLights ? 3.0 : 4.2);
-const hemiLight = new THREE.HemisphereLight(0xa9c4ff, 0x4a6648, gfx.lampLights ? 1.8 : 2.4);
+const ambientLight = new THREE.AmbientLight(0xa8b9ec, gfx.lampLights ? 2.1 : 3.2);
+const hemiLight = new THREE.HemisphereLight(0xa9c4ff, 0x4a6648, gfx.lampLights ? 1.25 : 1.8);
 scene.add(ambientLight, hemiLight);
 
-const moonLight = new THREE.DirectionalLight(0xdbe7ff, 3.6);
+const moonLight = new THREE.DirectionalLight(0xdbe7ff, 2.65);
 moonLight.position.set(-20, 34, -18);
 moonLight.castShadow = gfx.shadows;
 moonLight.shadow.mapSize.width = gfx.shadowMapSize;
@@ -91,17 +91,23 @@ function animateCarRig(car, steerInput, dt) {
     rig.body.rotation.x = THREE.MathUtils.lerp(rig.body.rotation.x, pitch, Math.min(1, dt * 6));
     rig.body.rotation.z = THREE.MathUtils.lerp(rig.body.rotation.z, roll, Math.min(1, dt * 6));
   }
+  if (rig.steeringWheel) {
+    rig.steeringWheel.rotation.z = THREE.MathUtils.lerp(rig.steeringWheel.rotation.z, -steerInput * 0.9, Math.min(1, dt * 10));
+  }
 }
 const noFace = createNoFaceCharacter(scene);
 
 // Configure shadow casting recursively for all meshes
 // Only opaque, lit meshes cast shadows; light cones, glows and particles don't.
+const chaseMeshes = new Set();
+chase.group.traverse(n => chaseMeshes.add(n));
 scene.traverse(node => {
   if (!node.isMesh) return;
   const mats = Array.isArray(node.material) ? node.material : [node.material];
   const opaqueLit = mats.every(mt => mt && !mt.transparent && !mt.isMeshBasicMaterial);
   node.castShadow = gfx.shadows && opaqueLit;
-  node.receiveShadow = gfx.shadows && opaqueLit;
+  // Honor Chase's chase.config.json receiveShadow: false to keep facial shading clean.
+  node.receiveShadow = gfx.shadows && opaqueLit && !chaseMeshes.has(node);
 });
 // Point-light cube shadows re-render the scene 6x per lamp per frame; the moon
 // provides the scene's shadows instead.
@@ -158,9 +164,9 @@ if (!gfx.lampLights) {
 const renderPass = new RenderPass(scene, camera);
 const bloomPass = new UnrealBloomPass(
   new THREE.Vector2(window.innerWidth, window.innerHeight),
-  0.32,
-  0.4,
-  0.9
+  0.18,
+  0.35,
+  1.28
 );
 if (new URLSearchParams(location.search).has("dev")) document.body.classList.add("dev-mode");
 
@@ -386,7 +392,7 @@ let toastEl = document.getElementById("toast");
 if (!toastEl) {
   toastEl = document.createElement("div");
   toastEl.id = "toast";
-  toastEl.style.cssText = "position: fixed; left: 50%; bottom: 120px; transform: translate(-50%, 12px); padding: 12px 18px; border-radius: 999px; background: rgba(8, 12, 25, 0.88); border: 1px solid rgba(124, 244, 218, 0.24); color: #fff; font-family: monospace; font-size: 13px; font-weight: bold; pointer-events: none; opacity: 0; transition: opacity 120ms linear, transform 120ms linear; z-index: 10000;";
+  toastEl.style.cssText = "position: fixed; left: 50%; bottom: calc(18% + 62px); transform: translate(-50%, 12px); padding: 12px 18px; border-radius: 999px; background: rgba(8, 12, 25, 0.88); border: 1px solid rgba(124, 244, 218, 0.24); color: #fff; font-family: monospace; font-size: 13px; font-weight: bold; pointer-events: none; opacity: 0; transition: opacity 120ms linear, transform 120ms linear; z-index: 10000;";
   document.body.appendChild(toastEl);
 }
 
@@ -753,6 +759,8 @@ function resetGame() {
   state.noFaceStunTimer = 0;
 
   chase.group.position.copy(spawn);
+  chase.group.scale.setScalar(1);
+  chase.group.visible = true;
   chase.group.rotation.y = Math.PI;
   chase.group.visible = true;
   applyChaseCostume(chase, 0);
@@ -1134,9 +1142,18 @@ function applyMovement(dt) {
 
     world.updateCarSolid(car);
 
-    // Bind Chase camera focus to car coordinates
-    chase.group.position.copy(car.group.position);
-    chase.group.rotation.y = car.angle + Math.PI;
+    // Seat Chase visibly inside the driver cabin at real-world 1.80 m scale (1.8 / 3.1 = 0.5806)
+    // aligned to steering wheel WHEEL_CENTER (0, 0.89, 0.44) inside car-local (0.36, 0.91, 0.52).
+    const sinA = Math.sin(car.angle), cosA = Math.cos(car.angle);
+    const seatX = 0.36, seatY = 0.02, seatZ = 0.08;
+    chase.group.visible = true;
+    chase.group.scale.setScalar(1.8 / 3.1);
+    chase.group.position.set(
+      car.group.position.x + seatX * cosA + seatZ * sinA,
+      seatY,
+      car.group.position.z - seatX * sinA + seatZ * cosA
+    );
+    chase.group.rotation.y = car.angle;
   } else {
     const basisForward = getLookForwardBasis();
     const basisRight = getLookRightBasis();
@@ -1931,7 +1948,13 @@ function tick() {
   }
   autosaveTick(realDt);
   updateGameAudio(realDt);
-  chase.updateAnimation?.(dt, { speed: state.driving ? 0 : (chase.currentSpeed || 0), driving: !!state.driving, turning: chase.turning });
+  chase.updateAnimation?.(dt, {
+    speed: state.driving ? 0 : (chase.currentSpeed || 0),
+    driving: !!state.driving,
+    steer: state.driving ? input.strafe : 0,
+    reversing: !!(state.driving && state.activeCar && state.activeCar.speed < -0.25),
+    turning: chase.turning
+  });
 
   // Cauldron smoke particle spawning
   if (world.cauldronPos && Math.random() < 0.28) {
@@ -2599,7 +2622,9 @@ function toggleVehicleDriving() {
     const exitSpot = findExitSpot(car);
     chase.group.position.set(exitSpot.x, 0, exitSpot.z);
     chase.group.rotation.y = car.angle;
+    chase.group.scale.setScalar(1);
     chase.group.visible = true;
+    chase.playOneShot?.("ExitVehicleDriver");
     showToast("Exited vehicle.");
     soundUpgrade();
     refreshHUD();
@@ -2619,7 +2644,9 @@ function toggleVehicleDriving() {
       state.driving = true;
       audio.carDoor(true);
       state.activeCar = nearest;
-      chase.group.visible = false;
+      chase.group.visible = true;
+      chase.group.scale.setScalar(1.8 / 3.1);
+      chase.playOneShot?.("EnterVehicleDriver");
       showToast("Entered vehicle. W/S to drive, A/D to steer, F to exit.");
       setRadio("Chase hijacked a parked ride. W/S to drive, A/D to steer.");
       soundUpgrade();
