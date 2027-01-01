@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { movementSpeed } from "./locomotion.js?v=1.1.1";
 import { createWorld } from "./world.js?v=1.1.1";
 import { SolidIndex, moveCircle, segmentHit, NavGrid } from "./physics.js?v=1.1.1";
 import { loadCityAssets } from "./cityAssets.js?v=1.1.1";
@@ -1170,9 +1171,7 @@ function applyMovement(dt) {
     if (moving) {
       move.normalize();
       const sprinting = input.sprint && state.stamina > 5;
-      const baseSpeed = state.upgrades.sprintBoost ? 6.2 : 4.8;
-      const sprintBonus = state.upgrades.sprintBoost ? 3.2 : 2.0;
-      const speed = sprinting ? baseSpeed + sprintBonus : baseSpeed;
+      const speed = movementSpeed(sprinting, state.upgrades.sprintBoost);
 
       const want = speed * dt;
       const res = moveCircle(chase.group.position, move.x * want, move.z * want, CHASE_RADIUS, solidIndex());
@@ -2683,6 +2682,19 @@ if (new URLSearchParams(location.search).has("dev")) {
     get state() { return state; },
     zones: () => world.zones.map(z => ({ type: z.type, x: z.ring.position.x, z: z.ring.position.z, r: z.radius })),
     chasePos: () => chase.group.position.toArray().map(v => +v.toFixed(2)),
+    gaitSnapshot: () => {
+      const bone = name => {
+        const b = chase.model?.getObjectByName(name);
+        return b?.isBone ? [b.rotation.x, b.rotation.y, b.rotation.z] : null;
+      };
+      return {
+        speed: chase.currentSpeed || 0,
+        walk: chase.actions?.Walk?.getEffectiveWeight() || 0,
+        run: chase.actions?.Run?.getEffectiveWeight() || 0,
+        leftArm: bone('LeftUpperArm'), rightArm: bone('RightUpperArm'),
+        leftThigh: bone('LeftUpperLeg'), rightThigh: bone('RightUpperLeg')
+      };
+    },
     placeAt(type) {
       const z = world.zones.find(q => q.type === type);
       if (!z) return false;

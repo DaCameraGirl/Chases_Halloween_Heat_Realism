@@ -1,4 +1,5 @@
 ﻿import * as THREE from "three";
+import { armGaitTarget, locomotionForSpeed, UNITS_PER_METRE } from "./locomotion.js?v=1.1.1";
 import { GLTFLoader } from "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js";
 
 const MODEL_ASSET_PATH = "./assets/models/chase.glb";
@@ -776,8 +777,6 @@ export function createNoFaceCharacter(scene) {
   return { group, isFallback: true };
 }
 
-// Real-world locomotion speeds for the handoff clips (metres per second).
-const CLIP_SPEED = { Walk: 1.4, Run: 3.5 };
 const LOOP_CLIPS = new Set(["Idle", "Walk", "Run", "Talk", "LookAround", "DriveIdle", "PassengerIdle"]);
 const HOLD_CLIPS = new Set(["Sit", "SteerLeft", "SteerRight", "DriveReverseLook"]);
 
@@ -796,7 +795,36 @@ function createAnimationController(model, clips, config) {
     actions[clip.name] = action;
   }
   // World units per real metre (game height / real height of 1.8 m).
-  const unitsPerMetre = (config.targetHeight ?? 3.1) / (config.realHeightMetres ?? 1.8);
+  const unitsPerMetre = config.targetHeight && config.realHeightMetres ? config.targetHeight / config.realHeightMetres : UNITS_PER_METRE;
+  // Save the mixer pose before correcting the arms so correction never accumulates.
+  const gaitBones = ['Left', 'Right'].map(side => ({
+    side,
+    thigh: model.getObjectByName(side + 'UpperLeg'),
+    arm: model.getObjectByName(side + 'UpperArm'),
+    forearm: model.getObjectByName(side + 'LowerArm')
+  }));
+  const canCorrectGait = gaitBones.every(b => b.thigh?.isBone && b.arm?.isBone && b.forearm?.isBone);
+  const savedGaitPose = [];
+  const gaitEuler = new THREE.Euler();
+  const gaitQuaternion = new THREE.Quaternion();
+  let gaitWeight = 0;
+  function restoreGaitPose() {
+    for (const [bone, quaternion] of savedGaitPose) bone.quaternion.copy(quaternion);
+    savedGaitPose.length = 0;
+  }
+  function correctGait(dt, enabled, running) {
+    if (!canCorrectGait) return;
+    gaitWeight += ((enabled ? 1 : 0) - gaitWeight) * (1 - Math.exp(-12 * dt));
+    if (gaitWeight < 0.001) return;
+    for (const { side, thigh, arm, forearm } of gaitBones) {
+      const target = armGaitTarget(thigh.rotation.x, side, running);
+      savedGaitPose.push([arm, arm.quaternion.clone()], [forearm, forearm.quaternion.clone()]);
+      gaitQuaternion.setFromEuler(gaitEuler.set(target.x, target.y, target.z));
+      arm.quaternion.slerp(gaitQuaternion, gaitWeight);
+      gaitQuaternion.setFromEuler(gaitEuler.set(target.elbow, 0, 0));
+      forearm.quaternion.slerp(gaitQuaternion, gaitWeight);
+    }
+  }
   let current = null;
   let oneShot = null;
   let blinkTimer = 2 + Math.random() * 3;
@@ -843,11 +871,10 @@ function createAnimationController(model, clips, config) {
           fadeTo("Idle");
           if (current) current.timeScale = 1;
         } else {
-          const metres = speed / unitsPerMetre;
-          const clip = metres < 2.3 || !actions.Run ? "Walk" : "Run";
+          const gait = locomotionForSpeed(speed, unitsPerMetre);
+          const clip = gait.clip === 'Run' && !actions.Run ? 'Walk' : gait.clip;
           const action = fadeTo(clip);
-          // Match cadence to ground speed so feet don't slide.
-          if (action) action.timeScale = THREE.MathUtils.clamp(metres / CLIP_SPEED[clip], 0.6, 1.8);
+          if (action) action.timeScale = gait.timeScale;
         }
       }
       blinkTimer -= dt;
@@ -855,7 +882,11 @@ function createAnimationController(model, clips, config) {
         actions.Blink.reset().play();
         blinkTimer = 2.5 + Math.random() * 4;
       }
+      restoreGaitPose();
       mixer.update(dt);
+      const locomoting = !oneShot && !driving && !passenger && (current === actions.Walk || current === actions.Run) && current !== null;
+      if (oneShot || driving || passenger) gaitWeight = 0;
+      correctGait(dt, locomoting, current === actions.Run);
     },
     playOneShot(name) {
       const action = actions[name];

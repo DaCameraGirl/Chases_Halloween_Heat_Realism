@@ -63,6 +63,11 @@ check(await page.evaluate(() => __hh.current()) === "costume", "route starts at 
 const before = await page.evaluate(() => __hh.chasePos());
 await page.keyboard.down("w");
 await page.waitForFunction(b => { const p = __hh.chasePos(); return Math.hypot(p[0] - b[0], p[2] - b[2]) > 0.3; }, before, { timeout: 10000 }).catch(() => {});
+await page.waitForTimeout(500);
+const gait = await page.evaluate(() => __hh.gaitSnapshot());
+check(gait.walk > 0.9 && gait.run < 0.1, "normal movement uses Walk, not Run");
+check(!!gait.leftArm && !!gait.rightArm && !!gait.leftThigh && !!gait.rightThigh, "approved gait bones are present");
+check(!!gait.leftArm && !!gait.rightArm && Math.abs(gait.leftArm[2]) < 0.2 && Math.abs(gait.rightArm[2]) < 0.2, "walking arms remain close to the body");
 await page.keyboard.up("w");
 const after = await page.evaluate(() => __hh.chasePos());
 check(Math.hypot(after[0] - before[0], after[2] - before[2]) > 0.3, "W key moves Chase");
