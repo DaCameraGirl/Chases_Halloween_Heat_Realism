@@ -1,5 +1,10 @@
 # Release notes
 
+## Candidate: grounded walking and arm swing
+- Select walking for normal movement and running for sprinting, using speeds calibrated to the model scale.
+- Counter-swing the upper arms against the thighs and keep elbows relaxed during locomotion.
+- Verify cadence and arm targets with unit tests. Review the gait in a real player walkthrough before release.
+
 ## 2026-12-29: Chase V6.1b Character Integration, Visible Driver & Lighting/HUD Polish
 - Integrated approved Chase V6.1b Gameplay GLB (`56,729` raw glTF tris, `17.83 MB`, 41 exact bones, 21 clips, 21 facial expressions, relaxed `Idle`/`Wave` arms, seamless rolled ribbed cuffs, full blink closure, `1.80 m` height). Prior `chase.v2` remains backed up locally for rollback.
 - Vehicles now keep Chase visible inside the cabin at real-world scale (`1.8 / 3.1`) behind semi-transparent windows, with a steering wheel aligned to the 10-and-2 grip (`WHEEL_CENTER (0, 0.89, 0.44)`, `r = 0.175 m`, `22°` tilt).
