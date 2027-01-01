@@ -2689,8 +2689,8 @@ if (new URLSearchParams(location.search).has("dev")) {
       };
       return {
         speed: chase.currentSpeed || 0,
-        walk: chase.actions?.Walk?.getEffectiveWeight() || 0,
-        run: chase.actions?.Run?.getEffectiveWeight() || 0,
+        walk: chase.actions?.Walk?.isRunning() ? chase.actions.Walk.getEffectiveWeight() : 0,
+        run: chase.actions?.Run?.isRunning() ? chase.actions.Run.getEffectiveWeight() : 0,
         leftArm: bone('LeftUpperArm'), rightArm: bone('RightUpperArm'),
         leftThigh: bone('LeftUpperLeg'), rightThigh: bone('RightUpperLeg')
       };
