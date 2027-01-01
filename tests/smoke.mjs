@@ -63,9 +63,9 @@ check(await page.evaluate(() => __hh.current()) === "costume", "route starts at 
 const before = await page.evaluate(() => __hh.chasePos());
 await page.keyboard.down("w");
 await page.waitForFunction(b => { const p = __hh.chasePos(); return Math.hypot(p[0] - b[0], p[2] - b[2]) > 0.3; }, before, { timeout: 10000 }).catch(() => {});
-await page.waitForTimeout(500);
+await page.waitForFunction(() => { const g = __hh.gaitSnapshot(); return g.walk > 0.9 && g.run < 0.1; }, null, { timeout: 10000 }).catch(() => {});
 const gait = await page.evaluate(() => __hh.gaitSnapshot());
-check(gait.walk > 0.9 && gait.run < 0.1, "normal movement uses Walk, not Run");
+check(gait.walk > 0.9 && gait.run < 0.1, `normal movement uses Walk, not Run ${JSON.stringify(gait)}`);
 check(!!gait.leftArm && !!gait.rightArm && !!gait.leftThigh && !!gait.rightThigh, "approved gait bones are present");
 check(!!gait.leftArm && !!gait.rightArm && Math.abs(gait.leftArm[2]) < 0.2 && Math.abs(gait.rightArm[2]) < 0.2, "walking arms remain close to the body");
 await page.keyboard.up("w");
